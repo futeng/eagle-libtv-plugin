@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prompt 检查器</title><link rel="stylesheet" href="../../shared/base.css"><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<output id="status" role="status">正在读取素材…</output>
+<section id="view" hidden>
+<details id="spec"><summary aria-label="展开 LibTV 追踪信息"><span id="badges"></span></summary><dl id="tracking"></dl></details>
+<div id="prompt" aria-label="提示词"></div>
+<div class="actions"><button id="raw">复制原始 Prompt</button><button id="plain">复制纯文本</button><button id="edit">编辑</button></div>
+<details id="assets"><summary id="asset-count">参考资产</summary><div id="strip"></div></details>
+</section>
+<form id="editor" hidden><div class="edit-head"><label for="input" id="edit-title">编辑提示词</label>
+<select id="format" aria-label="编辑格式"><option value="text">Prompt 文本</option><option value="yaml">完整 YAML</option></select></div>
+<textarea id="input" rows="10" placeholder="粘贴提示词或包含 schema_version 的 YAML" spellcheck="false"></textarea>
+<div class="actions"><button class="primary" id="save" title="Cmd / Ctrl + S">保存</button><button type="button" id="cancel">取消</button></div></form>
+<div id="preview" hidden role="tooltip"></div>
+<audio id="audio" preload="none"></audio>
+</main><script type="module" src="inspector.js"></script></body></html>

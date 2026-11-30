@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LibTV 素材同步</title><link rel="stylesheet" href="../../shared/base.css"><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<header><img src="logo.png" width="42" height="42" alt=""><h1>LibTV 素材同步</h1></header>
+<form id="form"><fieldset id="controls">
+<div class="eyebrow">LIBTV → EAGLE</div>
+<section class="card">
+<div id="remote-fields">
+<div class="pair"><label>画布 URL 或 ID<input id="project" required autocomplete="off" spellcheck="false" placeholder="默认粘贴完整 URL，也支持 projectId"></label>
+<label>LibTV CLI 路径<input id="cli" value="libtv" spellcheck="false"></label></div>
+<label>同步范围<select id="scope"><option value="all">整张画布</option><option value="selected">指定节点</option></select></label>
+<p class="hint">整张画布会缓存节点详情 10 分钟；缓存命中时跳过重复枚举。</p>
+<label>只同步最近<input id="age-hours" type="number" min="0" step="1" placeholder="留空表示全部">小时内生成的素材</label>
+<p class="hint">URL 中的 spaceId 是工作区（项目），projectId 是要同步的画布。同步以 projectId 为准。</p>
+<label id="node-field" hidden>节点列表<textarea id="nodes" rows="4" spellcheck="false" placeholder="每行一个节点名称或 nodeKey"></textarea></label>
+<details><summary>比对其他本地下载目录</summary><div class="picker"><output id="compare-root">仅比对当前 Eagle 库</output><button type="button" id="compare">选择目录…</button><button type="button" id="clear-compare" hidden>移除</button></div>
+<label class="inline"><input id="name-match" type="checkbox">无伴生文件时，允许按唯一同名、同格式、同字节数复用</label></details>
+</div>
+<label>目标 Eagle 文件夹<input id="target" placeholder="例如 图片/图片素材；留空则使用当前打开的 Eagle 文件夹"><span class="hint">可填 Eagle 文件夹 ID、folder URL，或相对路径。留空时自动使用当前打开位置。</span></label>
+<div class="settings"><label class="inline">并发 <input type="range" id="pool" min="1" max="12" value="4"><output id="count">4</output></label>
+<label class="inline" id="overwrite-label"><input id="overwrite" type="checkbox">覆盖已存在版本</label></div>
+<p class="hint">会员账号使用无社区水印下载（watermark=false）。</p><div class="action"><button class="primary" id="start">开始同步</button><button type="button" id="cancel" hidden>停止同步</button></div>
+</section></fieldset></form>
+<section class="progress card" aria-label="同步进度"><div class="line"><h2 id="phase" role="status">等待同步</h2><output id="speed">0.0 MB/s</output></div>
+<p id="inventory" hidden></p><progress id="bar" value="0" max="1"></progress>
+<div class="line"><span id="totals">0 / 0</span><div class="counts"><span>成功 <b id="success">0</b></span><span>跳过 <b id="skipped">0</b></span><span>失败 <b id="failed">0</b></span></div></div>
+<details id="errors" hidden><summary><span>错误日志</span><button type="button" id="copy-errors">一键复制</button></summary><pre class="error" id="log"></pre></details></section>
+</main><script type="module" src="renderer.js"></script></body></html>

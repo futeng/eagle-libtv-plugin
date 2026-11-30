@@ -1,0 +1,296 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
+import http from 'node:http';
+import { mapNode, newPrompt, dumpPrompt, parsePrompt, referenceMap, promptParts, plainPrompt } from './prompt-schema.js';
+import { runPool, download } from './downloader.js';
+import { atomicWrite, companion, locateItem, readSidecar, saveItem } from './sidecars.js';
+import { folderResolver, remoteImporter, scanLocal, syncLocal } from './sync.js';
+import { getNode } from './libtv-client.js';
+import { LRU } from './lru.js';
+
+function sample(url = 'https://media.example/clip.mp4') {
+  return { nodeKey: 'v-test', nodeType: 'video', name: '镜头 03', data: {
+    params: { model: 'Wan 3.0', modeType: 'mixed2video', prompt: '开场 "{{Node i-one}}"\n{{Node a-one}} / {{Node missing}}',
+      negativePrompt: '雾', settings: { ratio: '16:9', resolution: '720P', duration: 25, enableSound: 'on' },
+      advancedSettings: { extendPrompt: 0 }, imageList: [{ nodeId: 'i-one', label: '院落', width: 2048,
+        height: 1152, url: 'https://media.example/set.png' }],
+      audioList: [{ nodeId: 'a-two', label: '乙' }, { nodeId: 'a-one', label: '甲', durationSec: 4.248 }],
+      audioListOrder: ['a-one', 'a-two'], mixedList: [{ nodeId: 'a-old', label: '旧音色' }] },
+    taskInfo: { taskId: '20261130000000000001', tracking: { commonParams: {
+      model_version_id: 'wanx3.0', function_name: '全能参考', other: '留存' } } },
+    resourceMeta: { items: [{ kind: 'video', mimeType: 'video/mp4', width: 1280, height: 720,
+      byteSize: 36337712, durationSec: 25.03 }] }, action: 'video_generate', url: [url],
+    resourceIds: ['res-demo'], nodeHistory: { count: 2, currentVersionId: 'n-demo' }, _updatedAtMs: 12345
+  } };
+}
+test('附件映射、精确时长、长 ID、零值、参考排序及全量往返', () => {
+  const node = sample(), doc = mapNode(node, 'project', 'clip.mp4');
+  assert.deepEqual({ model: doc.generation.model, model_version_id: doc.generation.model_version_id,
+    function_name: doc.generation.function_name, mode_type: doc.generation.mode_type, ratio: doc.generation.ratio,
+    resolution: doc.generation.resolution, duration_sec: doc.generation.duration_sec,
+    enable_sound: doc.generation.enable_sound, extend_prompt: doc.generation.extend_prompt },
+    { model: 'Wan 3.0', model_version_id: 'wanx3.0', function_name: '全能参考', mode_type: 'mixed2video',
+      ratio: '16:9', resolution: '720P', duration_sec: 25.03, enable_sound: 'on', extend_prompt: 0 });
+  assert.equal(doc.libtv.version_id, 'n-demo');
+  assert.equal(doc.libtv.task_id, '20261130000000000001');
+  assert.deepEqual(doc.references.audios.map(x => x.node_id), ['a-one', 'a-two']);
+  assert.equal(doc.media.byte_size, 36337712);
+  assert.deepEqual(parsePrompt(dumpPrompt(doc)), doc);
+  assert.deepEqual(doc.libtv.raw_node, node);
+  const refs = referenceMap(doc);
+  assert.equal(refs.get('i-one').width, 2048);
+  assert.equal(refs.get('a-one').duration_sec, 4.248);
+  assert.equal(refs.has('a-old'), false);
+  assert.deepEqual(promptParts(doc.prompt, refs), ['开场 "', refs.get('i-one'), '"\n', refs.get('a-one'), ' / ', '{{Node missing}}']);
+  assert.equal(plainPrompt(doc), '开场 "院落"\n甲 / ');
+});
+test('可选字段、图片扩展参数、时长回退与校验', () => {
+  const sparse = { nodeKey: 'i-demo', data: { type: 'image', params: { cameraControl: { lens: '50mm' } } } };
+  const doc = mapNode(sparse, 'project', 'image.png');
+  assert.equal(doc.media.kind, 'image'); assert.equal(doc.generation.duration_sec, null);
+  assert.equal(parsePrompt(dumpPrompt(doc)).libtv.raw_node.data.params.cameraControl.lens, '50mm');
+  const node = sample(); delete node.data.resourceMeta;
+  assert.equal(mapNode(node, 'project', 'f.mp4').generation.duration_sec, 25);
+  for (const bad of [{ schema_version: 2 }, { ...doc, source: 'other' }, { ...doc, prompt: [] },
+    { ...doc, generation: { duration_sec: '25.03' } }, { ...doc, references: { images: [null] } }]) {
+    assert.throws(() => dumpPrompt(bad));
+  }
+  assert.throws(() => parsePrompt('schema_version: 1\nasset_file: demo.png\nx: &x [*x]'));
+});
+test('LRU 命中更新顺序，第 101 项淘汰最久未用项', () => {
+  const cache = new LRU();
+  for (let i = 0; i < 100; i++) cache.set(i, i);
+  assert.equal(cache.get(0), 0); cache.set(100, 100);
+  assert.equal(cache.get(1), undefined); assert.equal(cache.get(0), 0);
+  assert.equal(cache.entries.size, 100);
+});
+test('并发上限与单项故障隔离', async () => {
+  let active = 0, peak = 0;
+  const results = [];
+  await runPool(Array.from({ length: 16 }, (_, i) => i), 4, async i => {
+    peak = Math.max(peak, ++active); await new Promise(resolve => setTimeout(resolve, 3)); active--;
+    if (i === 4) throw Error('fixture');
+  }, (_, result) => results.push(result.status));
+  assert.equal(peak, 4); assert.equal(results.filter(x => x === 'failed').length, 1);
+  assert.equal(results.length, 16);
+});
+
+async function temporary(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'libtv-test-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+function mockEagle(root) {
+  const items = [], folders = [];
+  let nextId = 0;
+  return { items, folders, replacements: 0, item: {
+    async get({ tags, url }) { return items.filter(i => url ? i.url === url : !tags || tags.every(tag => i.tags.includes(tag))); },
+    async getById(id) { return items.find(i => i.id === id); },
+    async addFromPath(file, options) {
+      const id = String(++nextId), dir = path.join(root, id);
+      await fs.mkdir(dir, { recursive: true });
+      const filePath = path.join(dir, options.name + path.extname(file));
+      await fs.copyFile(file, filePath);
+      items.push({ id, filePath, url: options.website || '', ...options, async save() { return true; },
+        async replaceFile(source) { this.replaced = (this.replaced || 0) + 1; await fs.copyFile(source, filePath); return true; } });
+      return id;
+    }
+  }, folder: {
+    async getAll() { return folders; },
+    async create({ name }) { return this.createSubfolder(null, { name }); },
+    async createSubfolder(parent, { name }) { const f = { id: 'f' + folders.length, name, parent }; folders.push(f); return f; }
+  } };
+}
+test('本地 N 级目录、空目录、同级复用、MD 迁移、镜像写回与增量更新', async t => {
+  const dir = await temporary(t), root = path.join(dir, '素材 #1'), nested = path.join(root, 'U5', 'EP01');
+  const api = mockEagle(path.join(dir, 'library')), resolve = await folderResolver(api);
+  await fs.mkdir(path.join(nested, '空'), { recursive: true });
+  const file = path.join(nested, '镜头 #1.png');
+  await fs.writeFile(file, 'image'); await fs.writeFile(companion(file, 'md'), '旧版\nPrompt');
+  await fs.writeFile(path.join(root, '.隐藏.jpg'), 'ignored');
+  const entries = await scanLocal(root, resolve);
+  assert.equal(entries.length, 1); assert.equal(api.folders.length, 4);
+  assert.equal(await syncLocal(api, entries[0]), 'success');
+  assert.equal(await syncLocal(api, entries[0]), 'skipped');
+  const item = api.items[0]; assert.match(item.url, /^file:.*%23/);
+  assert.equal(item.annotation, '旧版\nPrompt');
+  const doc = await readSidecar(await locateItem(item), item.filePath);
+  doc.prompt = '鏡'.repeat(510);
+  await saveItem(item, doc);
+  assert.equal(await fs.readFile(companion(file), 'utf8'), await fs.readFile(companion(item.filePath), 'utf8'));
+  assert.equal(item.annotation.length, 500);
+  doc.prompt = '外部编辑';
+  await atomicWrite(companion(file), dumpPrompt(doc));
+  await syncLocal(api, entries[0]);
+  assert.equal(item.annotation, '外部编辑'); assert.equal(item.replaced, undefined);
+  await fs.writeFile(file, 'changed image');
+  assert.equal(await syncLocal(api, entries[0]), 'success');
+  assert.equal(item.replaced, 1); assert.equal(api.items.length, 1);
+  await Promise.all([resolve(['A', 'EP']), resolve(['B', 'EP']), resolve(['A', 'EP'])]);
+  assert.equal(api.folders.filter(f => f.name === 'EP').length, 2);
+  assert.equal((await fs.readdir(path.dirname(item.filePath))).some(f => f.endsWith('.tmp')), false);
+});
+test('CLI 完整 JSON 与包含空格的参数边界', { skip: process.platform === 'win32' }, async t => {
+  const dir = await temporary(t), cli = path.join(dir, 'mock cli');
+  await fs.writeFile(cli, '#!/usr/bin/env node\nconsole.log(JSON.stringify({ nodeKey: "v-demo", data: { args: process.argv.slice(2) } }))', { mode: 0o700 });
+  const node = await getNode(cli, '镜头 甲 & 乙', 'project');
+  assert.deepEqual(node.data.args, ['node', '镜头 甲 & 乙', '-p', 'project']);
+});
+
+test('流式下载 32 MiB、两次重试、别名并发去重、覆盖及失败清理', async t => {
+  const dir = await temporary(t), block = Buffer.alloc(64 * 1024, 17), size = block.length * 512;
+  let calls = 0;
+  // Stub only the transport: retries, stream backpressure, temp files and Eagle
+  // operations still run through the production importer, without a network port.
+  t.mock.method(http, 'get', (url, receive) => {
+    const req = new EventEmitter();
+    req.setTimeout = () => {};
+    const bad = url.pathname === '/bad';
+    const status = bad ? 404 : ++calls <= 2 ? 503 : 200;
+    function* chunks() {
+      if (status === 200) for (let i = 0; i < 512; i++) yield block;
+    }
+    const response = Readable.from(chunks(), { objectMode: false });
+    response.statusCode = status;
+    response.headers = {};
+    queueMicrotask(() => receive(response));
+    return req;
+  });
+  const url = 'http://media.example';
+  const node = sample(url + '/clip.mp4');
+  node.data.resourceMeta.items[0].byteSize = size;
+  const api = mockEagle(path.join(dir, 'library'));
+  let transferred = 0;
+  const options = { projectId: 'project', folder: 'test', overwrite: false, onBytes: n => transferred += n };
+  const sync = remoteImporter(api, options);
+  assert.deepEqual(await Promise.all([sync(node), sync(node)]), ['success', 'skipped']);
+  assert.equal(calls, 3); assert.equal(transferred, size); assert.equal(api.items.length, 1);
+  assert.equal(await remoteImporter(api, options)(node), 'skipped'); assert.equal(calls, 3);
+  const item = api.items[0];
+  assert.ok(item.tags.includes('libtv:ver:n-demo'));
+  assert.equal(parsePrompt(await fs.readFile(companion(item.filePath), 'utf8')).libtv.node_key, 'v-test');
+  assert.equal(await remoteImporter(api, { ...options, overwrite: true })(node), 'success');
+  assert.equal(calls, 4); assert.equal(item.replaced, 1); assert.equal(api.items.length, 1);
+  const target = path.join(dir, 'partial.mp4');
+  await assert.rejects(download(url + '/clip.mp4', target, () => {}, size + 1), /长度/);
+  await assert.rejects(fs.stat(target), { code: 'ENOENT' });
+  await assert.rejects(download(url + '/bad', target), /404/);
+});
+
+test('读写镜像失败可恢复，库内文档保持完整，重试后摘要一致', async t => {
+  const dir = await temporary(t);
+  const origin = path.join(dir, 'offline', 'source.png');
+  const { pathToFileURL } = await import('node:url');
+  const item = { id: 'demo', filePath: path.join(dir, 'asset.png'), url: pathToFileURL(origin).href,
+    annotation: '', async save() { return true; } };
+  const doc = { ...newPrompt('asset.png'), prompt: '完整文档' };
+  await assert.rejects(saveItem(item, doc), /库内 YAML 已保存/);
+  assert.equal(parsePrompt(await fs.readFile(companion(item.filePath), 'utf8')).prompt, doc.prompt);
+  await fs.mkdir(path.dirname(origin));
+  await saveItem(item, doc);
+  assert.equal(parsePrompt(await fs.readFile(companion(origin), 'utf8')).prompt, item.annotation);
+  assert.equal(item.annotation, doc.prompt);
+});
+
+test('整画布按 key 枚举，保留重名节点，拒绝分组、重复或截断结果', { skip: process.platform === 'win32' }, async t => {
+  const { enumerateNodes, canvasId } = await import('./libtv-client.js');
+  const dir = await temporary(t), cli = path.join(dir, 'fixture-cli');
+  await fs.writeFile(cli, `#!/usr/bin/env node
+const [cmd,key,flag,id]=process.argv.slice(2);
+if(cmd!=='node'||flag!=='-p') process.exit(2);
+if(key==='list') console.log(JSON.stringify({projectUuid:id,scope:id==='group'?'group':'all',count:id==='short'?4:2,
+ nodes:id==='duplicate'?[{id:'i-1',name:'同名'},{id:'i-1',name:'同名'}]:[{id:'i-1',name:'同名'},{id:'i-2',name:'同名'}]}));
+else console.log(JSON.stringify({nodeKey:key,name:'同名',data:{type:'image'}}));
+`, { mode: 0o700 });
+  const projectId = canvasId('https://www.liblib.tv/canvas?projectId=unit5');
+  assert.equal(projectId, 'unit5');
+  assert.equal(canvasId('https://www.liblib.tv/canvas?spaceId=12345&projectId=0123456789abcdef0123456789abcdef'), '0123456789abcdef0123456789abcdef');
+  assert.throws(() => canvasId('https://www.liblib.tv/canvas/share?shareId=test'));
+  const scan = id => enumerateNodes(null, { cli, projectId:id, concurrency:2 }, () => {}, (_,e) => { throw e; });
+  assert.deepEqual((await scan(projectId)).map(n => n.nodeKey), ['i-1','i-2']);
+  await assert.rejects(scan('group'), /不完整/);
+  await assert.rejects(scan('short'), /不完整/);
+  await assert.rejects(scan('duplicate'), /重复/);
+});
+
+test('全量产物及引用首次只下载缺项，重复运行零下载，丢失或损坏仅修复对应文件', async t => {
+  const { inventory } = await import('./canvas-assets.js');
+  const { createMediaIndex } = await import('./remote-import.js');
+  const dir = await temporary(t), local = path.join(dir, 'downloads');
+  await fs.mkdir(local);
+  const api = mockEagle(path.join(dir, 'lib'));
+  const base = 'http://media.example/';
+  const node = { nodeKey:'v-first', name:'镜头', nodeType:'video', data:{
+    url:[base+'one.mp4?Expires=11',base+'two.mp4'], resourceIds:['r1','r2'],
+    nodeHistory:{currentVersionId:'n-x',count:1}, resourceMeta:{items:[{byteSize:5},{byteSize:5}]},
+    params:{prompt:'原始', imageList:[{nodeId:'i-local',url:base+'local.png',label:'角色'}],
+      audioList:[{nodeId:'a-voice',url:base+'voice.wav',label:'音色'}],
+      mixedList:[{mediaType:'audio',nodeId:'a-stale',url:base+'stale.wav'}]} }};
+  const imageNode = {nodeKey:'i-local',name:'角色',nodeType:'image',data:{url:[base+'local.png'],resourceIds:['resource-image']}};
+  const second = {nodeKey:'v-other',name:'其他镜头',nodeType:'video',data:{url:[base+'one.mp4?Expires=12'],
+    resourceIds:['r1'],params:{audioList:node.data.params.audioList}}};
+  const textNode = {nodeKey:'t-note',name:'对白',nodeType:'text',data:{content:['第一句','第二句']}};
+  const localFile = path.join(local, 'renamed.png');
+  await fs.writeFile(localFile,'LOCAL');
+  await fs.writeFile(companion(localFile),dumpPrompt(mapNode(imageNode,'unit5','renamed.png')));
+  let gets = [];
+  t.mock.method(http,'get',(url,cb) => {
+    gets.push(url.pathname);
+    const req = new EventEmitter(); req.setTimeout=()=>{};
+    const response = Readable.from([Buffer.from('bytes')]); response.statusCode=200; response.headers={};
+    queueMicrotask(()=>cb(response)); return req;
+  });
+  async function run() {
+    const {assets,empty}=inventory([node,second,imageNode,textNode,{nodeKey:'g',data:{type:'group'}}],(_,e)=>{throw e});
+    assert.equal(empty,1); assert.equal(assets.length,6);
+    const index=await createMediaIndex(api,local);
+    const sync=remoteImporter(api,{projectId:'unit5',folder:'folder',mediaIndex:index});
+    const results=[];
+    await runPool(assets,4,sync,(_,result)=>results.push(result));
+    for (const r of results) if(r.error) throw r.error;
+    return results;
+  }
+  await run();
+  assert.deepEqual(gets.sort(),['/one.mp4','/two.mp4','/voice.wav']);
+  assert.equal(api.items.length,6);
+  const secondOutput=api.items.find(i=>i.tags.includes('libtv:output:1'));
+  const y=parsePrompt(await fs.readFile(companion(secondOutput.filePath),'utf8'));
+  assert.equal(y.media.source_url,base+'two.mp4'); assert.equal(y.libtv.resource_id,'r2');
+  assert.deepEqual(y.libtv.raw_node,node);
+  const image=api.items.find(i=>i.tags.includes('libtv:key:i-local'));
+  assert.equal(await fs.readFile(image.filePath,'utf8'),'LOCAL');
+  secondOutput.tags.push('精选');
+  y.prompt='本地编辑'; y.notes='我的笔记'; await fs.writeFile(companion(secondOutput.filePath),dumpPrompt(y));
+  gets=[]; node.data.params.prompt='远端编辑'; node.data.url[0]=base+'one.mp4?Expires=22';
+  assert.ok((await run()).every(r=>r.status==='skipped')); assert.equal(gets.length,0);
+  const refreshed=parsePrompt(await fs.readFile(companion(secondOutput.filePath),'utf8'));
+  assert.equal(refreshed.prompt,'本地编辑'); assert.equal(refreshed.notes,'我的笔记');
+  assert.equal(refreshed.libtv.raw_node.data.params.prompt,'远端编辑');
+  assert.ok(secondOutput.tags.includes('精选'));
+  await fs.writeFile(secondOutput.filePath,'x');
+  await run(); assert.deepEqual(gets,['/two.mp4']); assert.equal(api.items.length,6);
+  await fs.unlink(image.filePath); gets=[];
+  await run(); assert.equal(gets.length,0); assert.equal(await fs.readFile(image.filePath,'utf8'),'LOCAL');
+});
+
+test('同名本地文件仅在明确启用且唯一同规格时可复用', async t => {
+  const { outputs }=await import('./canvas-assets.js');
+  const { createMediaIndex }=await import('./remote-import.js');
+  const dir=await temporary(t), root=path.join(dir,'download');
+  await fs.mkdir(root); await fs.writeFile(path.join(root,'镜头 03.mp4'),'video');
+  const node=sample();node.data.resourceMeta.items[0].byteSize=5;
+  const [asset]=outputs(node);
+  const api=mockEagle(path.join(dir,'library'));
+  const index=await createMediaIndex(api,root,false);
+  assert.equal(index.names.size,0);
+  const allowed=await createMediaIndex(api,root,true,()=>{},[asset]);
+  await remoteImporter(api,{projectId:'canvas',mediaIndex:allowed})(asset);
+  assert.equal(await fs.readFile(api.items[0].filePath,'utf8'),'video');
+  const ambiguous=await createMediaIndex(api,root,true,()=>{},[asset,{...asset,urlKey:'other'}]);
+  assert.equal(ambiguous.names.size,0);
+});

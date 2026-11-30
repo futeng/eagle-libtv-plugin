@@ -1,0 +1,31 @@
+:root { font-size: 12px; background: var(--surface); }
+main { padding: 8px; }
+#status { display: block; color: var(--dim); font-size: 11px; margin-bottom: 5px; overflow-wrap: anywhere; }
+#status:empty { display: none; }
+#status.error { color: var(--error); }
+#spec > summary { display: flex; align-items: center; gap: 3px; list-style: none; }
+#spec > summary::after { content: '⌄'; margin-left: auto; }
+#badges { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.badge { white-space: nowrap; border-radius: 4px; background: var(--inset); color: var(--dim); padding: 2px 5px; font: 600 11px/1.5 system-ui; }
+.badge:first-child { background: var(--tint); color: var(--accent); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; padding: 8px; background: var(--inset); }
+dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; user-select: all; }
+#prompt { border-block: 1px solid var(--line); margin: 9px 0; padding-block: 10px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.85; }
+.actions, .edit-head, #strip { display: flex; align-items: center; gap: 5px; }
+.actions { flex-wrap: wrap; }
+button, select { padding: 3px 7px; font-size: 11px; }
+#edit { margin-left: auto; color: var(--accent); }
+.chip { vertical-align: baseline; display: inline-block; max-width: 100%; padding: 1px 6px; white-space: nowrap; text-overflow: ellipsis;
+  overflow: hidden; border: none; border-radius: 12px; color: var(--accent); background: var(--tint); font-size: 11px; }
+.chip.audio { color: var(--blue); background: var(--blue-bg); }
+.chip.playing { box-shadow: inset 0 0 0 1px var(--blue); }
+#assets { margin-top: 12px; }
+#strip { overflow-x: auto; padding: 6px 1px; }
+#strip button { flex: none; max-width: 120px; }
+.thumb { display: block; width: 68px; height: 42px; object-fit: cover; border-radius: 4px; }
+#preview { position: fixed; z-index: 3; pointer-events: none; contain: layout paint; max-width: calc(100vw - 12px); width: 230px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px; box-shadow: 0 4px 20px #0003; }
+#preview img { display: block; width: 100%; height: min(30vh,120px); object-fit: contain; border-radius: 4px; background: var(--inset); }
+#preview small { display: block; margin-top: 3px; }
+.edit-head { justify-content: space-between; margin: 3px 0 6px; font-weight: 650; }
+textarea { width: 100%; font-size: 12px; line-height: 1.6; margin-bottom: 5px; }

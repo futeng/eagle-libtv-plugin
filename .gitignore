@@ -1,0 +1,19 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+*.eagleplugin
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.tmp
+npm-debug.log*
+
+# Local LibTV sessions, Eagle libraries and signed media metadata
+.libtv/
+credentials.json
+*.library/
+*.prompt.yaml
+*.prompt.md
+libtv-sync-state.json

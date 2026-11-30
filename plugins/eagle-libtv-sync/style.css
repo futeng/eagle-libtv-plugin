@@ -1,0 +1,31 @@
+main { max-width: 780px; margin: auto; padding: 28px clamp(16px, 4vw, 40px); }
+.eyebrow { color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .14em; margin-bottom: 10px; }
+.hint { color: var(--dim); font-size: 12px; line-height: 1.5; margin: -4px 0 14px; }
+header, .line, .settings, .picker, .inline, .counts, nav { display: flex; align-items: center; gap: 12px; }
+header { margin-bottom: 24px; }
+header p { margin: 5px 0 0; color: var(--dim); font-size: 13px; }
+.card + .card, .progress { margin-top: 16px; }
+h1, h2 { margin: 0; }
+h1 { font-size: 23px; letter-spacing: -.045em; }
+h2 { font-size: 14px; }
+fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+nav { gap: 2px; background: var(--line); width: fit-content; padding: 3px; border-radius: 9px; margin-bottom: 12px; }
+nav button { background: transparent; border: 0; color: var(--dim); padding: 7px 18px; min-height: 34px; }
+nav button[aria-pressed=true] { background: var(--surface); color: var(--accent); font-weight: 650; }
+.card { padding: 19px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; margin-bottom: 13px; }
+input, textarea { font-weight: 400; }
+.pair { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
+.settings { flex-wrap: wrap; justify-content: space-between; }
+.inline { gap: 8px; margin: 0; font-weight: 450; }
+.action { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; text-align: right; }
+.primary { min-width: 105px; }
+.progress { margin-top: 12px; }
+.line, .picker { justify-content: space-between; }
+#speed, #totals, .counts { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 12px; }
+b { color: var(--text); }
+progress { width: 100%; height: 6px; display: block; margin: 12px 0; accent-color: var(--accent); }
+details { margin-top: 16px; } details summary { cursor: pointer; } details summary button { float: right; padding: 3px 9px; font-size: 12px; } pre { max-height: 180px; overflow: auto; white-space: pre-wrap; }
+@media (max-width: 620px) { .pair { grid-template-columns: 1fr; } .action .primary { width: 100%; } .picker { align-items: flex-start; flex-wrap: wrap; } }
+.picker { padding: 10px; border: 1px dashed var(--line); border-radius: 8px; margin-bottom: 14px; }
+.picker output { overflow-wrap: anywhere; min-width: 0; } .picker button { flex: none; }

@@ -1,0 +1,15 @@
+{
+  "id": "d658f8d6-b4f7-47af-9418-650c2d8bb4db",
+  "version": "1.0.0",
+  "platform": "all",
+  "arch": "all",
+  "name": "Prompt 检查器",
+  "logo": "/logo.png",
+  "keywords": ["LibTV", "Prompt", "YAML"],
+  "devTools": false,
+  "preview": {
+    "mp4,mov,webm,mkv,png,jpg,jpeg,webp,gif,avif,tif,tiff,bmp,mp3,m4a,wav,flac,aac,ogg,opus": {
+      "inspector": { "path": "index.html", "multiSelect": false, "height": 420 }
+    }
+  }
+}
