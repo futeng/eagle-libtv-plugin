@@ -1,3 +1,4 @@
+import { importNotice } from './import-notice.js';
 import { bindVideoWatch } from './watch-controls.js';
 import { bindFolderPicker } from './folder-picker.js';
 import { followTheme } from '../../shared/theme.js';
@@ -20,8 +21,12 @@ $('project').oninput = () => {
   try { localStorage.setItem(storageKey('project'), canvasId($('project').value)); }
   catch { localStorage.removeItem(storageKey('project')); }
 };
+const noticeSetting = $('notify-success');
+noticeSetting.checked = localStorage.getItem(storageKey('notify')) !== 'off';
+noticeSetting.onchange = () => localStorage.setItem(storageKey('notify'), noticeSetting.checked ? 'on' : 'off');
+const noticesFor = folder => importNotice(eagle, () => noticeSetting.checked, folder);
 const picker = bindFolderPicker(eagle, value => localStorage.setItem(storageKey('target'), value));
-const watch = bindVideoWatch(picker, () => Boolean(activeAbort), () => compareRoot);
+const watch = bindVideoWatch(picker, () => Boolean(activeAbort), () => compareRoot, noticesFor);
 let lastFolderId = '';
 eagle.onLibraryChanged(() => {
   libraryGeneration++;
@@ -65,7 +70,7 @@ $('form').onsubmit = async event => {
   }
   const concurrency = Number($('pool').value);
   const counts = { success: 0, skipped: 0, failed: 0 };
-  let inventoryReady = false;
+  let notice, inventoryReady = false;
   let downloads = 0, reused = 0;
   let total = 0, bytes = 0, speed = 0, last = performance.now(), scanFailures = 0;
   function paint() {
@@ -104,6 +109,7 @@ $('form').onsubmit = async event => {
     const target = await destination(eagle, picker.value(), layout, guard);
     guard();
     lastFolderId = target.id;
+    notice = noticesFor(target.name);
     $('destination').textContent = '目标：' + target.name + ' · ' + target.id;
     const names = $('scope').value === 'all' ? null : $('nodes').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     const allowNames = $('name-match').checked;
@@ -126,6 +132,7 @@ $('form').onsubmit = async event => {
     }
     function recordResult(asset, result) {
       counts[result.status]++;
+      notice.record(asset.name, result.status);
       if (result.error) log(asset.name + ' · ' + result.error.message);
     }
     // Primary outputs can start immediately. Reconcile references across the
@@ -171,6 +178,7 @@ $('form').onsubmit = async event => {
     $('errors').open = true;
   } finally {
     clearInterval(timer);
+    if (generation === libraryGeneration) void notice?.flush();
     activeAbort = null;
     watch.resume();
     $('cancel').hidden = true;

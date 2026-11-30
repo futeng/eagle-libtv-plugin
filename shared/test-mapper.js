@@ -528,3 +528,34 @@ console.log(JSON.stringify(key==='list'?{projectUuid:'demo',scope:'all',count:2,
   assert.equal(cached.at,at);
   assert.equal(await fs.readFile(path.join(dir,'calls'),'utf8'),'list\nnew\nlist\nnew\n');
 });
+
+test('Eagle 入库通知仅报告成功项，可汇总、静音或关闭，失败不会中断入库', async t => {
+  const { importNotice } = await import('../plugins/eagle-libtv-sync/import-notice.js');
+  const sent = [];
+  let enabled = true;
+  const api = { notification: { show: async options => { sent.push(options); } } };
+  const receipt = importNotice(api, () => enabled, '第 1 集');
+  receipt.record('已存在', 'skipped');
+  receipt.record('未完成', 'failed');
+  await receipt.flush();
+  assert.equal(sent.length, 0);
+  receipt.record('镜头 3', 'success');
+  await receipt.flush();
+  assert.equal(sent[0].body, '镜头 3 → 第 1 集');
+  assert.equal(sent[0].mute, true);
+  receipt.record('图片', 'success');
+  receipt.record('音色', 'success');
+  await Promise.all([receipt.flush(), receipt.flush()]);
+  assert.equal(sent[1].title, 'LibTV 已入库 2 项素材');
+  enabled = false;
+  receipt.record('静音测试', 'success');
+  await receipt.flush();
+  enabled = true;
+  await receipt.flush();
+  assert.equal(sent.length, 2);
+  api.notification.show = async () => { throw Error('unavailable'); };
+  const warning = t.mock.method(console, 'warn', () => {});
+  receipt.record('已保存', 'success');
+  await receipt.flush();
+  assert.equal(warning.mock.callCount(), 1);
+});

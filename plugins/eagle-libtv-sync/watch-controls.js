@@ -3,7 +3,7 @@ import { destination } from '../../shared/eagle-folders.js';
 import { remoteImporter, createMediaIndex } from '../../shared/remote-import.js';
 import { checkVideos } from '../../shared/video-watch.js';
 
-export function bindVideoWatch(picker, manualBusy, compareDirectory) {
+export function bindVideoWatch(picker, manualBusy, compareDirectory, noticesFor) {
   const $ = id => document.getElementById(id);
   const button = $('watch'), message = $('watch-status');
   const key = 'libtv-sync.video-watch.v1';
@@ -28,6 +28,7 @@ export function bindVideoWatch(picker, manualBusy, compareDirectory) {
     function guard() {
       if (active !== binding || start !== generation || eagle.library.path !== active.library) throw Error('本轮检查已停止');
     }
+    const notice = noticesFor(active.folderName);
     let importer;
     async function prepare() {
       const target = await destination(eagle, active.folderId, active.layout, guard);
@@ -41,7 +42,11 @@ export function bindVideoWatch(picker, manualBusy, compareDirectory) {
       importer ??= prepare();
       const consume = await importer;
       guard();
-      return consume(asset);
+      const status = await consume(asset);
+      guard();
+      notice.record(asset.name, status);
+      void notice.flush();
+      return status;
     }, guard);
     guard();
     localStorage.setItem(key, JSON.stringify(active));
