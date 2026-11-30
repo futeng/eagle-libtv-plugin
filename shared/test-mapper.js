@@ -464,3 +464,67 @@ test('最近六小时按节点时间筛选，包含边界与引用，超过十�
   assert.deepEqual(filtered, recent);
   assert.equal(inventory(filtered, assert.fail).assets.length, 25);
 });
+
+test('262 个节点的画布只查少量视频，等待生成、失败重试、重启和原地更新', { skip: process.platform === 'win32' }, async t => {
+  const { checkVideos } = await import('./video-watch.js');
+  const dir = await temporary(t), cli = path.join(dir, 'libtv');
+  await fs.writeFile(cli, `#!/usr/bin/env node
+const fs=require('node:fs'), path=require('node:path'), dir=__dirname;
+const [cmd,key]=process.argv.slice(2);
+const data=JSON.parse(fs.readFileSync(path.join(dir,'fixture.json')));
+fs.appendFileSync(path.join(dir,'calls'),key+'\\n');
+if (key==='list') console.log(JSON.stringify({projectUuid:'demo',scope:'all',count:data.length,nodes:data.map(n=>({id:n.nodeKey,type:n.nodeType,name:n.nodeKey}))}));
+else console.log(JSON.stringify(data.find(n=>n.nodeKey===key)));
+`, { mode: 0o700 });
+  const videos = [{nodeKey:'v-old',nodeType:'video',data:{url:['https://example.org/old.mp4']}}];
+  const rows = [...Array.from({length:261}, (_,i)=>({nodeKey:'i-'+i,nodeType:'image'})), ...videos];
+  let binding = { cli, projectId:'demo', startedAt:Date.now() };
+  const imported = [];
+  let fail = false;
+  async function run() {
+    await fs.writeFile(path.join(dir,'fixture.json'),JSON.stringify(rows));
+    await fs.writeFile(path.join(dir,'calls'),'');
+    const result = await checkVideos(binding, async a => {
+      if (fail) throw Error('暂时不可用');
+      imported.push(a.url); return 'success';
+    });
+    const calls = (await fs.readFile(path.join(dir,'calls'),'utf8')).trim().split('\n');
+    assert.equal(calls[0],'list');
+    assert.ok(calls.length <= 4, String(calls.length));
+    return result;
+  }
+  assert.equal((await run()).imported,0);
+  const fresh = {nodeKey:'v-new',nodeType:'video',data:{taskInfo:{status:1}}};
+  rows.push(fresh);
+  assert.equal((await run()).imported,0);
+  fresh.data = {url:['https://example.org/new.mp4'],taskInfo:{status:2}};
+  fail=true;
+  assert.equal((await run()).errors.length,1);
+  fail=false;
+  binding=JSON.parse(JSON.stringify(binding));
+  assert.equal((await run()).imported,1);
+  assert.equal((await run()).imported,0);
+  videos[0].data.url=['https://example.org/redo.mp4'];
+  assert.equal((await run()).imported,1);
+  assert.deepEqual(imported,[fresh.data.url[0],videos[0].data.url[0]]);
+});
+
+test('全画布缓存命中仍读取最新名单，先同步新节点；指定节点跳过列表', {skip:process.platform==='win32'}, async t => {
+  const { enumerateNodes }=await import('./libtv-client.js');
+  const dir=await temporary(t), cli=path.join(dir,'libtv');
+  await fs.writeFile(cli,`#!/usr/bin/env node
+const key=process.argv[3];
+require('node:fs').appendFileSync(require('node:path').join(__dirname,'calls'),key+'\\n');
+const nodes=['old','new'].map(id=>({id,name:id,type:'video'}));
+console.log(JSON.stringify(key==='list'?{projectUuid:'demo',scope:'all',count:2,nodes}:{nodeKey:key,name:key,nodeType:'video',data:{}}));
+`,{mode:0o700});
+  const at=Date.now()-5000;
+  let cached={at,nodes:[{nodeKey:'old',name:'old',nodeType:'video',data:{}}]};
+  const seen=[];
+  const options={cli,projectId:'demo',concurrency:1,cache:{get:()=>cached,set:v=>{cached=v}},onNode:n=>seen.push(n.nodeKey)};
+  const scan = names=>enumerateNodes(names,options,()=>{},assert.fail);
+  await scan(null); await scan(null); await scan(['new']);
+  assert.deepEqual(seen,['new','old','old','new','new']);
+  assert.equal(cached.at,at);
+  assert.equal(await fs.readFile(path.join(dir,'calls'),'utf8'),'list\nnew\nlist\nnew\n');
+});

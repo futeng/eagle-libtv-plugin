@@ -63,12 +63,12 @@ export async function downloadNode(cli, nameOrKey, projectId, outDir, watermark 
   return retry(async () => {
     const stdout = await new Promise((resolve, reject) => {
       execFile(executable, ['download', '-n', nameOrKey, '-p', canvasId(projectId), '-o', outDir, '--watermark', String(watermark)],
-        { encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (error, output, stderr) => {
+        { encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, cwd: outDir }, (error, output, stderr) => {
           if (error) reject(Error(String(stderr || output || error.message).trim().slice(0, 800)));
           else resolve(output);
         });
     });
-    const files = String(stdout).split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+    const files = String(stdout).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     if (!files.length) throw Error('LibTV CLI 未返回下载文件路径');
     return files;
   });
@@ -82,43 +82,60 @@ export async function getNode(cli, nameOrKey, projectId, cwd) {
   if (!node?.nodeKey || !node.data) throw Error('CLI 未返回单节点详情');
   return node;
 }
-export async function enumerateNodes(names, { cli = 'libtv', projectId, concurrency = 4, cache, forceRefresh = false, cacheTtlMs = 10 * 60 * 1000 }, onProgress, onError) {
-  // A cwd bound to a group silently narrows node list. Use an unbound directory.
+export async function listCanvasNodes(cli, projectId, cwd) {
+  const list = await query(cli, ['node', 'list', '-p', projectId], cwd);
+  if (list.scope !== 'all' || list.projectUuid !== projectId || !Array.isArray(list.nodes) ||
+      list.count !== list.nodes.length || list.nodes.some(n => !n?.id)) throw Error('CLI 返回的画布或枚举范围不完整');
+  const ids = list.nodes.map(n => n.id);
+  if (new Set(ids).size !== ids.length) throw Error('CLI 返回的画布节点包含重复 key，无法确认全量范围');
+  return list.nodes;
+}
+
+export async function enumerateNodes(names, { cli = 'libtv', projectId, concurrency = 4, cache,
+  forceRefresh = false, cacheTtlMs = 10 * 60 * 1000, onNode, signal }, onProgress, onError) {
   const fullScan = names === null;
-  if (fullScan && cache && !forceRefresh) {
-    try {
-      const hit = cache.get?.();
-      if (hit && Date.now() - hit.at < cacheTtlMs && Array.isArray(hit.nodes) && hit.nodes.length) {
-        onProgress(hit.nodes.length, hit.nodes.length);
-        return hit.nodes;
-      }
-    } catch { /* 缓存损坏时回退到完整枚举 */ }
-  }
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'libtv-canvas-'));
   try {
+    const cached = new Map();
+    let keys, cacheTime = Date.now();
     if (fullScan) {
-      const list = await query(cli, ['node', 'list', '-p', projectId], cwd);
-      if (list.scope !== 'all' || list.projectUuid !== projectId || !Array.isArray(list.nodes) ||
-          list.count !== list.nodes.length || list.nodes.some(n => !n?.id)) throw Error('CLI 返回的画布或枚举范围不完整');
-      const ids = list.nodes.map(n => n.id);
-      if (new Set(ids).size !== ids.length) throw Error('CLI 返回的画布节点包含重复 key，无法确认全量范围');
-      names = ids;
-    }
-    const keys = [...new Set(names)], nodes = new Map(), failures = [];
+      const rows = await listCanvasNodes(cli, projectId, cwd);
+      let hit;
+      try { hit = cache?.get(); } catch { /* Ignore unavailable local cache. */ }
+      const previous = new Map((Array.isArray(hit?.nodes) ? hit.nodes : []).map(n => [n.nodeKey, n]));
+      const fresh = !forceRefresh && hit && Date.now() - hit.at < cacheTtlMs;
+      const changed = [], known = [];
+      for (const row of rows) {
+        const old = previous.get(row.id);
+        if (!old || old.name !== row.name || (row.type && (old.nodeType || old.data?.type) !== row.type)) changed.push(row.id);
+        else {
+          known.push(row.id);
+          if (fresh) cached.set(row.id, old);
+        }
+      }
+      keys = [...changed, ...known];
+      if (cached.size) cacheTime = hit.at;
+    } else keys = [...new Set(names)];
+    const nodes = new Map(), failures = [];
     let done = 0;
     onProgress(0, keys.length);
-    await runPool(keys, concurrency, async key => { nodes.set(key, await getNode(cli, key, projectId, cwd)); },
-      (key, { error }) => {
-        if (error) { failures.push({ key, error }); onError(key, error); }
-        onProgress(++done, keys.length);
-      });
+    await runPool(keys, concurrency, async key => {
+      const node = cached.get(key) || await getNode(cli, key, projectId, cwd);
+      nodes.set(key, node);
+      if (onNode) await onNode(node);
+    }, (key, { error }) => {
+      if (error) { failures.push({ key, error }); onError(key, error); }
+      onProgress(++done, keys.length);
+    }, signal);
+    if (signal?.aborted) throw Error('同步已取消');
     if (fullScan && failures.length) {
       const detail = failures.map(({ key, error }) => key + ': ' + error.message).join('；');
       throw Error('整张画布枚举不完整，以下节点详情获取失败：' + detail);
     }
     const result = keys.filter(key => nodes.has(key)).map(key => nodes.get(key));
+    // Refreshing only a few rows must not renew the lifetime of all older details.
     if (fullScan && cache && !failures.length) {
-      try { cache.set?.({ at: Date.now(), nodes: result }); } catch { /* 缓存写入失败不影响同步 */ }
+      try { cache.set?.({ at: cacheTime, nodes: result }); } catch { /* Cache is optional. */ }
     }
     return result;
   } finally { await fs.rm(cwd, { recursive: true, force: true }); }

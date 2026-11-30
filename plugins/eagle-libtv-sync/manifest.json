@@ -1,11 +1,11 @@
 {
   "id": "209a9f02-fac4-4a24-90c7-e4c139fce619",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "platform": "all",
   "arch": "all",
   "name": "LibTV 素材同步",
   "logo": "/logo.png",
   "keywords": ["LibTV", "Prompt", "Sync", "素材同步"],
   "devTools": false,
-  "main": { "url": "index.html", "width": 740, "height": 620, "minWidth": 490, "minHeight": 560, "resizable": true, "multiple": false }
+  "main": { "serviceMode": true, "url": "index.html", "width": 740, "height": 620, "minWidth": 490, "minHeight": 560, "resizable": true, "multiple": false }
 }

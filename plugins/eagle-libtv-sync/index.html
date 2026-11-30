@@ -30,7 +30,8 @@
 <div><label for="pool">同时同步 <output id="count">4</output> 项</label><input type="range" id="pool" min="1" max="12" value="4"></div></div>
 <label class="check"><input id="overwrite" type="checkbox">重新下载并覆盖已有版本</label>
 </div></details>
-<footer><span>默认同步整张画布，跳过已有素材。</span><button type="submit" class="primary" id="start">开始同步</button></footer>
+<footer><button type="button" id="watch" aria-describedby="watch-status">自动收新视频</button><button type="submit" class="primary" id="start">开始同步</button></footer>
+<p id="watch-status" role="status">开启后，Eagle 会在后台将新视频收进这个文件夹。</p>
 </section></fieldset></form>
 <section id="progress" class="card progress" aria-label="同步进度" hidden>
 <div class="line"><h2 id="phase" role="status">准备同步</h2><button type="button" id="cancel" hidden>停止同步</button></div>

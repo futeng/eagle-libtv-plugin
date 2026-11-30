@@ -1,9 +1,10 @@
+import { bindVideoWatch } from './watch-controls.js';
 import { bindFolderPicker } from './folder-picker.js';
 import { followTheme } from '../../shared/theme.js';
 import { destination } from '../../shared/eagle-folders.js';
 import { remoteImporter } from '../../shared/sync.js';
 import { createMediaIndex } from '../../shared/remote-import.js';
-import { inventory } from '../../shared/canvas-assets.js';
+import { inventory, outputs } from '../../shared/canvas-assets.js';
 import { canvasId, enumerateNodes, filterNodesByAge, nodeTimestamp } from '../../shared/libtv-client.js';
 import { runPool } from '../../shared/downloader.js';
 const $ = id => document.getElementById(id);
@@ -20,9 +21,11 @@ $('project').oninput = () => {
   catch { localStorage.removeItem(storageKey('project')); }
 };
 const picker = bindFolderPicker(eagle, value => localStorage.setItem(storageKey('target'), value));
+const watch = bindVideoWatch(picker, () => Boolean(activeAbort), () => compareRoot);
 let lastFolderId = '';
 eagle.onLibraryChanged(() => {
   libraryGeneration++;
+  watch.libraryChanged();
   picker.close();
   lastFolderId = '';
   $('open-target').hidden = true;
@@ -42,7 +45,7 @@ $('copy-errors').onclick = async () => { try { await navigator.clipboard.writeTe
 $('cancel').onclick = () => activeAbort?.abort();
 $('form').onsubmit = async event => {
   event.preventDefault();
-  if (activeAbort) return;
+  if (activeAbort || watch.configuring()) return;
   const abort = new AbortController();
   activeAbort = abort;
   picker.close();
@@ -93,6 +96,8 @@ $('form').onsubmit = async event => {
     bytes = 0; last = now; paint();
   }, 350);
   try {
+    await watch.pauseForManual();
+    guard();
     const projectId = canvasId($('project').value), cli = $('cli').value.trim() || 'libtv';
     const layout = $('placement').value;
     if (layout === 'template') $('phase').textContent = '正在检查并补齐项目目录';
@@ -101,7 +106,44 @@ $('form').onsubmit = async event => {
     lastFolderId = target.id;
     $('destination').textContent = '目标：' + target.name + ' · ' + target.id;
     const names = $('scope').value === 'all' ? null : $('nodes').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const nodes = await enumerateNodes(names, { projectId, cli, concurrency, cache: names === null ? nodeCache(projectId) : null, forceRefresh: hours > 0 },
+    const allowNames = $('name-match').checked;
+    const processed = new Set();
+    const assetKey = asset => JSON.stringify([asset.node.nodeKey, asset.index, asset.urlKey]);
+    let importer;
+    async function prepare(assets) {
+      const mediaIndex = await createMediaIndex(eagle, compareRoot, allowNames, (n,e) => log(n + ' · ' + e.message), assets);
+      guard();
+      return remoteImporter(eagle, { projectId, cli, folder: target.forAsset, mediaIndex,
+        overwrite: $('overwrite').checked, signal: abort.signal, guard, onBytes: n => { bytes += n; },
+        onTransfer(type) { if (type === 'download') downloads++; else if (type === 'local') reused++; } });
+    }
+    async function syncAsset(asset, assets) {
+      guard();
+      importer ??= prepare(assets);
+      const consume = await importer;
+      guard();
+      return consume(asset);
+    }
+    function recordResult(asset, result) {
+      counts[result.status]++;
+      if (result.error) log(asset.name + ' · ' + result.error.message);
+    }
+    // Primary outputs can start immediately. Reconcile references across the
+    // whole canvas later. Name-only matching requires the complete inventory.
+    async function importOutputs(node) {
+      guard();
+      if (!filterNodesByAge([node], hours, syncStartedAt).length) return;
+      for (const asset of outputs(node)) {
+        const key = assetKey(asset);
+        if (processed.has(key)) continue;
+        processed.add(key);
+        inventoryReady = true;
+        total++;
+        try { recordResult(asset, { status: await syncAsset(asset, []) }); }
+        catch (error) { recordResult(asset, { status: 'failed', error }); }
+      }
+    }
+    const nodes = await enumerateNodes(names, { projectId, cli, concurrency, cache: names === null ? nodeCache(projectId) : null, forceRefresh: hours > 0, signal: abort.signal, onNode: allowNames ? null : importOutputs },
       (done, size) => { guard(); $('phase').textContent = '枚举节点 ' + done + ' / ' + size; }, scanError);
     const filtered = filterNodesByAge(nodes, hours, syncStartedAt);
     const { assets, empty } = inventory(filtered, scanError);
@@ -118,16 +160,9 @@ $('form').onsubmit = async event => {
       $('phase').textContent = layout === 'template' ? '目录已就绪，本次没有待同步素材' : '本次没有待同步素材';
       return;
     }
-    const mediaIndex = await createMediaIndex(eagle, compareRoot, $('name-match').checked, (n,e) => log(n + ' · ' + e.message), assets);
-    guard();
-    const consume = remoteImporter(eagle, { projectId, cli, watermark: 'false', folder: target.forAsset,
-      mediaIndex, overwrite: $('overwrite').checked, signal: abort.signal, guard, onBytes: n => { bytes += n; },
-      onTransfer(type) { if (type === 'download') downloads++; else if (type === 'local') reused++; } });
+    const remaining = assets.filter(asset => !processed.has(assetKey(asset)));
     $('phase').textContent = '正在同步素材';
-    await runPool(assets, concurrency, consume, (asset, result) => {
-      counts[result.status]++;
-      if (result.error) log(asset.name + ' · ' + result.error.message);
-    }, abort.signal);
+    await runPool(remaining, concurrency, asset => syncAsset(asset, assets), recordResult, abort.signal);
     guard();
     $('phase').textContent = counts.failed || scanFailures ? '同步结束，部分素材失败' : '同步完成';
   } catch (error) {
@@ -137,6 +172,7 @@ $('form').onsubmit = async event => {
   } finally {
     clearInterval(timer);
     activeAbort = null;
+    watch.resume();
     $('cancel').hidden = true;
     $('start').hidden = false;
     $('controls').disabled = false;
