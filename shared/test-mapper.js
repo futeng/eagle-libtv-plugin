@@ -372,3 +372,42 @@ test('文件夹选择器合并扁平和嵌套条目，同名目录分别绑定�
     assert.equal(target.forAsset({}), id);
   }
 });
+
+test('默认同步把文本、脚本及分镜归入同级文档，旧素材与并发任务复用目录', async t => {
+  const { destination } = await import('./eagle-folders.js');
+  const { outputs } = await import('./canvas-assets.js');
+  const api = mockEagle(await temporary(t));
+  const root = await api.folder.create({ name: '本集' });
+  const other = await api.folder.create({ name: '另一集' });
+  await api.folder.createSubfolder(other.id, { name: '文档' });
+  api.folder.getById = async id => api.folders.find(row => row.id === id);
+  const assets = ['text', 'script', 'storyboard'].flatMap(kind =>
+    outputs({ nodeKey: kind, nodeType: kind, data: { content: ['台词'] } }));
+  const oldSync = remoteImporter(api, { projectId: 'demo', folder: root.id });
+  assert.equal(await oldSync(assets[0]), 'success');
+  const oldId = api.items[0].id;
+  for (let pass = 0; pass < 2; pass++) {
+    const route = await destination(api, root.id);
+    const sync = remoteImporter(api, { projectId: 'demo', folder: route.forAsset });
+    const statuses = await Promise.all(assets.map(sync));
+    assert.deepEqual(statuses, pass ? ['skipped', 'skipped', 'skipped'] : ['skipped', 'success', 'success']);
+  }
+  const docs = api.folders.filter(row => row.name === '文档' && row.parent === root.id);
+  assert.equal(docs.length, 1);
+  assert.equal(api.items.length, 3);
+  assert.equal(api.items[0].id, oldId);
+  assert.deepEqual(api.items[0].folders, [root.id, docs[0].id]);
+  for (const item of api.items.slice(1)) assert.deepEqual(item.folders, [docs[0].id]);
+
+  for (const layout of ['existing', 'create']) {
+    const route = await destination(api, root.id, layout);
+    for (const source of [
+      { url: 'https://media.example/table.CSV?version=1' },
+      { meta: { mimeType: 'text/plain; charset=UTF-8' } },
+      { meta: { extension: '.JSON' } }
+    ]) assert.equal(await route.forAsset({ node: { data: {} }, ...source }), docs[0].id);
+    const docsTarget = await destination(api, docs[0].id, layout);
+    assert.equal(await docsTarget.forAsset(assets[0]), docs[0].id);
+  }
+  assert.equal(api.folders.length, 4);
+});

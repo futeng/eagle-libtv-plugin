@@ -11,15 +11,17 @@ export function urlIdentity(value) {
   return hash(url.href);
 }
 const mimeTypes = {
+  'text/plain':'txt', 'application/json':'json', 'text/csv':'csv',
   'video/mp4':'mp4', 'video/quicktime':'mov', 'video/webm':'webm','video/x-matroska':'mkv',
   'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/avif':'avif','image/gif':'gif',
   'image/tiff':'tif','image/bmp':'bmp','image/svg+xml':'svg','audio/mpeg':'mp3','audio/mp3':'mp3',
   'audio/wav':'wav','audio/wave':'wav','audio/x-wav':'wav','audio/mp4':'m4a','audio/aac':'aac',
   'audio/ogg':'ogg','audio/flac':'flac','audio/x-flac':'flac','audio/webm':'webm'
 };
-export const extensions = new Set([...Object.values(mimeTypes),'jpeg','tiff','opus','m4v','aif','aiff','heic','txt','json','csv']);
+export const extensions = new Set([...Object.values(mimeTypes),'jpeg','tiff','opus','m4v','aif','aiff','heic']);
 export function extension(asset, responseType) {
-  const values = [asset.ext, asset.meta.extension, mimeTypes[asset.meta.mimeType], mimeTypes[responseType],
+  const mimeType = (asset.meta?.mimeType || '').split(';')[0].trim().toLowerCase();
+  const values = [asset.ext, asset.meta?.extension, mimeTypes[mimeType], mimeTypes[responseType],
     asset.url && path.extname(new URL(asset.url).pathname), asset.node.data.params?.advancedSettings?.output_format];
   return values.map(v => String(v || '').toLowerCase().replace(/^\./,'')).find(v => extensions.has(v));
 }

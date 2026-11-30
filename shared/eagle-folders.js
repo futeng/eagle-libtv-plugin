@@ -1,3 +1,5 @@
+import { extension } from './canvas-assets.js';
+
 // Bind by ID first. Name lookup is always scoped to a concrete parent.
 function idOf(value) {
   return String((typeof value === 'object' ? value?.id : value) || '');
@@ -97,9 +99,15 @@ export async function folderResolver(api, rootId = null, guard = () => {}, rootF
   };
 }
 
+const documentFolder = '文档';
+const documentExtensions = new Set(['txt', 'json', 'csv']);
+const documentKinds = new Set(['text', 'script', 'storyboard', 'document']);
+
 function category(asset) {
   const kind = asset.kind || asset.node.nodeType || asset.node.data.type;
   const params = asset.node.data.params || {};
+  const ext = extension(asset);
+  if (documentExtensions.has(ext) || (!ext && documentKinds.has(kind))) return [documentFolder];
   if (kind === 'image') return ['图片', '图片素材'];
   if (kind === 'audio') {
     const text = [asset.name, params.scene, params.audioTool, params.prompt].join(' ');
@@ -135,6 +143,8 @@ export async function destination(api, input, layout = 'existing', guard = () =>
   resolve ??= await folderResolver(api, id, guard, folder);
   return { id, name: folder.name, async forAsset(asset) {
     const parts = category(asset);
-    return await resolve(parts, { start: id, create: layout === 'create' }) || id;
+    const isDocument = parts[0] === documentFolder;
+    if (isDocument && folder.name === documentFolder) return id;
+    return await resolve(parts, { start: id, create: isDocument || layout === 'create' }) || id;
   } };
 }
