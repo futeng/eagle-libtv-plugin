@@ -100,6 +100,12 @@ export async function folderResolver(api, rootId = null, guard = () => {}, rootF
 }
 
 const documentFolder = '文档';
+const projectTemplate = [
+  ['图片', '包装设计素材'], ['图片', '图片素材'],
+  ['导出', '小样'], ['导出', '成片'],
+  ['视频', 'Aroll', '横屏'], ['视频', 'Aroll', '竖屏'], ['视频', 'Broll'], ['视频', '其他素材'],
+  ['音频', 'BGM'], ['音频', '音效'], [documentFolder]
+];
 const documentExtensions = new Set(['txt', 'json', 'csv']);
 const documentKinds = new Set(['text', 'script', 'storyboard', 'document']);
 
@@ -123,7 +129,7 @@ function category(asset) {
   return [];
 }
 
-export async function destination(api, input, layout = 'existing', guard = () => {}) {
+export async function destination(api, input, layout = 'template', guard = () => {}) {
   const target = parseTarget(input);
   let id = target.id, resolve;
   if (target.selected) {
@@ -139,12 +145,16 @@ export async function destination(api, input, layout = 'existing', guard = () =>
   if (idOf(folder) !== id) throw Error('当前 Eagle 资源库找不到指定文件夹：' + id);
   guard();
   if (layout === 'direct') return { id, name: folder.name, forAsset: () => id };
-  if (!['existing', 'create'].includes(layout)) throw Error('未知的素材存放方式');
+  if (!['template', 'existing', 'create'].includes(layout)) throw Error('未知的素材存放方式');
   resolve ??= await folderResolver(api, id, guard, folder);
+  if (layout === 'template') {
+    for (const parts of projectTemplate) await resolve(parts, { start: id });
+    guard();
+  }
   return { id, name: folder.name, async forAsset(asset) {
     const parts = category(asset);
     const isDocument = parts[0] === documentFolder;
-    if (isDocument && folder.name === documentFolder) return id;
+    if (layout !== 'template' && isDocument && folder.name === documentFolder) return id;
     return await resolve(parts, { start: id, create: isDocument || layout === 'create' }) || id;
   } };
 }

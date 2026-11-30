@@ -87,7 +87,7 @@ async function temporary(t) {
 }
 function mockEagle(root) {
   const items = [], folders = [];
-  let nextId = 0;
+  let nextId = 0, nextFolderId = 0;
   return { items, folders, replacements: 0, item: {
     async get({ tags, url }) { return items.filter(i => url ? i.url === url : !tags || tags.every(tag => i.tags.includes(tag))); },
     async getById(id) { return items.find(i => i.id === id); },
@@ -103,7 +103,7 @@ function mockEagle(root) {
   }, folder: {
     async getAll() { return folders; },
     async create({ name }) { return this.createSubfolder(null, { name }); },
-    async createSubfolder(parent, { name }) { const f = { id: 'f' + folders.length, name, parent }; folders.push(f); return f; }
+    async createSubfolder(parent, { name }) { const f = { id: 'f' + nextFolderId++, name, parent }; folders.push(f); return f; }
   } };
 }
 test('本地 N 级目录、空目录、同级复用、MD 迁移、镜像写回与增量更新', async t => {
@@ -315,7 +315,7 @@ test('Eagle 文件夹链接精确入库，重复同步不创建目录或素材',
   await assert.rejects(destination(api, 'http://localhost:41595/item?id=OTHER'), /链接/);
 });
 
-test('嵌套目录和同名异父目录，默认只复用，缺失分类回到目标 ID', async () => {
+test('嵌套目录和同名异父目录，选择复用分类时，缺失分类回到目标 ID', async () => {
   const { destination } = await import('./eagle-folders.js');
   const leaf = {id:'image-here',name:'图片素材'}, parent = {id:'images',name:'图片',children:[leaf]};
   const root = {id:'MROOT00000001', name:'剧集', children:[parent]};
@@ -325,12 +325,12 @@ test('嵌套目录和同名异父目录，默认只复用，缺失分类回到�
     getSelected:async()=>[root],createSubfolder:async()=>{created++;},create:async()=>{created++;}}};
   const image = {kind:'image',node:{data:{}}}, audio = {kind:'audio',node:{data:{}}};
   for (const input of ['', root.id, 'http://localhost:41595/folder/?view=grid&id='+root.id+'#top']) {
-    const route = await destination(api,input);
+    const route = await destination(api,input,'existing');
     assert.deepEqual(await Promise.all(Array.from({length:12},()=>route.forAsset(image))),Array(12).fill(leaf.id));
     assert.equal(await route.forAsset(audio), root.id);
   }
   root.children.push({id:'duplicate',name:'图片'});
-  await assert.rejects((await destination(api,root.id)).forAsset(image), /多个/);
+  await assert.rejects((await destination(api,root.id,'existing')).forAsset(image), /多个/);
   api.folder.getSelected=async()=>[];
   await assert.rejects(destination(api,''), /选中/);
   assert.equal(created,0);
@@ -373,7 +373,7 @@ test('文件夹选择器合并扁平和嵌套条目，同名目录分别绑定�
   }
 });
 
-test('默认同步把文本、脚本及分镜归入同级文档，旧素材与并发任务复用目录', async t => {
+test('复用分类模式把文本、脚本及分镜归入同级文档，旧素材与并发任务复用目录', async t => {
   const { destination } = await import('./eagle-folders.js');
   const { outputs } = await import('./canvas-assets.js');
   const api = mockEagle(await temporary(t));
@@ -387,7 +387,7 @@ test('默认同步把文本、脚本及分镜归入同级文档，旧素材与�
   assert.equal(await oldSync(assets[0]), 'success');
   const oldId = api.items[0].id;
   for (let pass = 0; pass < 2; pass++) {
-    const route = await destination(api, root.id);
+    const route = await destination(api, root.id, 'existing');
     const sync = remoteImporter(api, { projectId: 'demo', folder: route.forAsset });
     const statuses = await Promise.all(assets.map(sync));
     assert.deepEqual(statuses, pass ? ['skipped', 'skipped', 'skipped'] : ['skipped', 'success', 'success']);
@@ -410,4 +410,57 @@ test('默认同步把文本、脚本及分镜归入同级文档，旧素材与�
     assert.equal(await docsTarget.forAsset(assets[0]), docs[0].id);
   }
   assert.equal(api.folders.length, 4);
+});
+
+test('默认同步以所选 ID 为根，枚举素材前就补齐完整项目模板', async () => {
+  const { destination, folderChoices } = await import('./eagle-folders.js');
+  const api = mockEagle('unused');
+  const root = await api.folder.create({ name: '本集' });
+  api.folder.getById = async id => api.folders.find(f => f.id === id);
+  const sibling = await api.folder.create({ name: '另一集' });
+  await api.folder.createSubfolder(sibling.id, { name: '图片' });
+  const link = 'http://localhost:41595/folder?id=' + root.id;
+  const expected = [
+    '图片', '图片/包装设计素材', '图片/图片素材', '导出', '导出/小样', '导出/成片',
+    '视频', '视频/Aroll', '视频/Aroll/横屏', '视频/Aroll/竖屏', '视频/Broll', '视频/其他素材',
+    '音频', '音频/BGM', '音频/音效', '文档'
+  ];
+  function projectPaths() {
+    return folderChoices(api.folders).filter(f => f.path.startsWith('本集 / '))
+      .map(f => f.path.split(' / ').slice(1).join('/')).sort();
+  }
+  const route = await destination(api, link);
+  assert.deepEqual(projectPaths(), expected.sort());
+  const before = api.folders.map(f => f.id);
+  const reused = await destination(api, link);
+  const clip = { kind: 'video', meta: { width: 720, height: 1280 }, node: { data: {} } };
+  assert.equal(await route.forAsset(clip), await reused.forAsset(clip));
+  assert.deepEqual(api.folders.map(f => f.id), before);
+  const missing = api.folders.findIndex(f => f.name === '小样');
+  const [removed] = api.folders.splice(missing, 1);
+  let created = 0;
+  const create = api.folder.createSubfolder.bind(api.folder);
+  api.folder.createSubfolder = async (parent, options) => {
+    assert.equal(parent, removed.parent);
+    assert.equal(options.name, '小样');
+    created++;
+    return create(parent, options);
+  };
+  await destination(api, link);
+  assert.equal(created, 1);
+  assert.deepEqual(projectPaths(), expected);
+});
+
+test('最近六小时按节点时间筛选，包含边界与引用，超过十几个节点也不截断', async () => {
+  const { filterNodesByAge } = await import('./libtv-client.js');
+  const { inventory } = await import('./canvas-assets.js');
+  const now = Date.now(), boundary = now - 6 * 3600000;
+  const node = (i, time) => ({ nodeKey: 't-' + i, nodeType: 'text',
+    data: { _updatedAtMs: time, content: ['台词 ' + i] } });
+  const recent = Array.from({ length: 24 }, (_, i) => node(i, boundary + i));
+  recent[0].data.params = { imageList: [{ nodeId: 'i-ref', url: 'https://media.example/ref.png' }] };
+  const all = [...recent, node('old', boundary - 1), node('undated', 0)];
+  const filtered = filterNodesByAge(all, 6, now);
+  assert.deepEqual(filtered, recent);
+  assert.equal(inventory(filtered, assert.fail).assets.length, 25);
 });

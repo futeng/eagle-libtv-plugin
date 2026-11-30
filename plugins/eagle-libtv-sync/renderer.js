@@ -4,7 +4,7 @@ import { destination } from '../../shared/eagle-folders.js';
 import { remoteImporter } from '../../shared/sync.js';
 import { createMediaIndex } from '../../shared/remote-import.js';
 import { inventory } from '../../shared/canvas-assets.js';
-import { canvasId, enumerateNodes, filterNodesByAge } from '../../shared/libtv-client.js';
+import { canvasId, enumerateNodes, filterNodesByAge, nodeTimestamp } from '../../shared/libtv-client.js';
 import { runPool } from '../../shared/downloader.js';
 const $ = id => document.getElementById(id);
 let compareRoot = '', libraryGeneration = 0, activeAbort = null;
@@ -54,13 +54,16 @@ $('form').onsubmit = async event => {
   $('cancel').hidden = false;
   $('start').hidden = true;
   const generation = libraryGeneration;
+  const syncStartedAt = Date.now();
+  const hours = Number($('age-hours').value);
   function guard() {
     if (abort.signal.aborted) throw Error('同步已取消');
     if (generation !== libraryGeneration) throw Error('资源库已切换，请重新同步');
   }
   const concurrency = Number($('pool').value);
   const counts = { success: 0, skipped: 0, failed: 0 };
-  let downloads = 0, reused = 0, measured = false;
+  let inventoryReady = false;
+  let downloads = 0, reused = 0;
   let total = 0, bytes = 0, speed = 0, last = performance.now(), scanFailures = 0;
   function paint() {
     const done = counts.success + counts.skipped + counts.failed;
@@ -69,7 +72,7 @@ $('form').onsubmit = async event => {
     $('totals').textContent = done + ' / ' + total;
     for (const [key, value] of Object.entries(counts)) $(key).textContent = value;
     $('failed').textContent = counts.failed + scanFailures;
-    $('transfer').hidden = !downloads && !reused && !measured;
+    $('transfer').hidden = !inventoryReady;
     $('transfer').textContent = '下载 ' + downloads + ' 项 · 本地复用 ' + reused + ' 项' +
       (speed > 0 ? ' · ' + speed.toFixed(1) + ' MB/s' : '');
   }
@@ -91,23 +94,34 @@ $('form').onsubmit = async event => {
   }, 350);
   try {
     const projectId = canvasId($('project').value), cli = $('cli').value.trim() || 'libtv';
-    const target = await destination(eagle, picker.value(), $('placement').value, guard);
+    const layout = $('placement').value;
+    if (layout === 'template') $('phase').textContent = '正在检查并补齐项目目录';
+    const target = await destination(eagle, picker.value(), layout, guard);
     guard();
     lastFolderId = target.id;
     $('destination').textContent = '目标：' + target.name + ' · ' + target.id;
     const names = $('scope').value === 'all' ? null : $('nodes').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const nodes = await enumerateNodes(names, { projectId, cli, concurrency, cache: names === null ? nodeCache(projectId) : null },
+    const nodes = await enumerateNodes(names, { projectId, cli, concurrency, cache: names === null ? nodeCache(projectId) : null, forceRefresh: hours > 0 },
       (done, size) => { guard(); $('phase').textContent = '枚举节点 ' + done + ' / ' + size; }, scanError);
-    const filtered = filterNodesByAge(nodes, Number($('age-hours').value));
+    const filtered = filterNodesByAge(nodes, hours, syncStartedAt);
     const { assets, empty } = inventory(filtered, scanError);
     total = assets.length;
+    inventoryReady = true;
     $('inventory').hidden = false;
-    $('inventory').textContent = '枚举 ' + nodes.length + ' 个节点，筛选后 ' + filtered.length + ' 个 · ' +
-      total + ' 个产物及引用 · ' + empty + ' 个节点无独立文件';
+    const windowLabel = hours > 0 ? '最近 ' + hours + ' 小时命中 ' : '选中 ';
+    const undated = hours > 0 ? nodes.filter(node => !nodeTimestamp(node)).length : 0;
+    $('inventory').textContent = '枚举 ' + nodes.length + ' 个节点，' + windowLabel + filtered.length +
+      ' 个 · ' + total + ' 个产物及引用 · ' + empty + ' 个节点无独立文件' +
+      (undated ? ' · ' + undated + ' 个节点缺少时间，已排除' : '');
+    if (!total && !scanFailures) {
+      guard();
+      $('phase').textContent = layout === 'template' ? '目录已就绪，本次没有待同步素材' : '本次没有待同步素材';
+      return;
+    }
     const mediaIndex = await createMediaIndex(eagle, compareRoot, $('name-match').checked, (n,e) => log(n + ' · ' + e.message), assets);
     guard();
     const consume = remoteImporter(eagle, { projectId, cli, watermark: 'false', folder: target.forAsset,
-      mediaIndex, overwrite: $('overwrite').checked, signal: abort.signal, guard, onBytes: n => { measured = true; bytes += n; },
+      mediaIndex, overwrite: $('overwrite').checked, signal: abort.signal, guard, onBytes: n => { bytes += n; },
       onTransfer(type) { if (type === 'download') downloads++; else if (type === 'local') reused++; } });
     $('phase').textContent = '正在同步素材';
     await runPool(assets, concurrency, consume, (asset, result) => {
