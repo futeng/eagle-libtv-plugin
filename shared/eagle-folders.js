@@ -27,9 +27,8 @@ function parseTarget(input) {
   return { segments };
 }
 
-export async function folderResolver(api, rootId = null, guard = () => {}, rootFolder) {
-  const byId = new Map(), pending = new Map(), children = new Map();
-  const key = (parent, name) => JSON.stringify([idOf(parent), name.normalize('NFC')]);
+function folderMap(rows) {
+  const byId = new Map();
   const traversed = new WeakSet(), parentHints = new Map();
   function visit(folder, enclosing) {
     const id = idOf(folder);
@@ -44,10 +43,32 @@ export async function folderResolver(api, rootId = null, guard = () => {}, rootF
       else if (child) parentHints.set(idOf(child), id);
     }
   }
-  for (const row of await api.folder.getAll()) visit(row, '');
-  if (rootFolder) visit(rootFolder, '');
-  for (const [id, row] of byId) {
-    const k = key(parentHints.get(id) || row.parent, row.name);
+  for (const row of rows) visit(row, '');
+  for (const [child, parent] of parentHints) if (byId.has(child)) byId.get(child).parent = parent;
+  return byId;
+}
+
+export function folderChoices(rows) {
+  const byId = folderMap(rows);
+  return Array.from(byId, ([id, folder]) => {
+    const parts = [folder.name], seen = new Set([id]);
+    let parent = folder.parent;
+    while (byId.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      const next = byId.get(parent);
+      parts.push(next.name);
+      parent = next.parent;
+    }
+    return { id, path: parts.reverse().join(' / ') };
+  }).sort((a,b) => a.path.localeCompare(b.path));
+}
+
+export async function folderResolver(api, rootId = null, guard = () => {}, rootFolder) {
+  const pending = new Map(), children = new Map();
+  const key = (parent, name) => JSON.stringify([idOf(parent), name.normalize('NFC')]);
+  const rows = await api.folder.getAll();
+  for (const [id, row] of folderMap(rootFolder ? [...rows, rootFolder] : rows)) {
+    const k = key(row.parent, row.name);
     if (!children.has(k)) children.set(k, new Set());
     children.get(k).add(id);
   }

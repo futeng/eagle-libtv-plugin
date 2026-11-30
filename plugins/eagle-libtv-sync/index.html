@@ -3,28 +3,40 @@
 <title>LibTV 素材同步</title><link rel="stylesheet" href="../../shared/base.css"><link rel="stylesheet" href="style.css"></head>
 <body><main>
 <header><img src="logo.png" width="42" height="42" alt=""><h1>LibTV 素材同步</h1></header>
-<form id="form"><fieldset id="controls">
-<div class="eyebrow">LIBTV → EAGLE</div>
-<section class="card">
-<div id="remote-fields">
-<div class="pair"><label>画布 URL 或 ID<input id="project" required autocomplete="off" spellcheck="false" placeholder="默认粘贴完整 URL，也支持 projectId"></label>
-<label>LibTV CLI 路径<input id="cli" value="libtv" spellcheck="false"></label></div>
-<label>同步范围<select id="scope"><option value="all">整张画布</option><option value="selected">指定节点</option></select></label>
-<p class="hint">整张画布会缓存节点详情 10 分钟；缓存命中时跳过重复枚举。</p>
-<label>只同步最近<input id="age-hours" type="number" min="0" step="1" placeholder="留空表示全部">小时内生成的素材</label>
-<p class="hint">URL 中的 spaceId 是工作区（项目），projectId 是要同步的画布。同步以 projectId 为准。</p>
-<label id="node-field" hidden>节点列表<textarea id="nodes" rows="4" spellcheck="false" placeholder="每行一个节点名称或 nodeKey"></textarea></label>
-<details><summary>比对其他本地下载目录</summary><div class="picker"><output id="compare-root">仅比对当前 Eagle 库</output><button type="button" id="compare">选择目录…</button><button type="button" id="clear-compare" hidden>移除</button></div>
-<label class="inline"><input id="name-match" type="checkbox">无伴生文件时，允许按唯一同名、同格式、同字节数复用</label></details>
-</div>
-<label>目标 Eagle 文件夹<input id="target" placeholder="例如 图片/图片素材；留空则使用当前打开的 Eagle 文件夹"><span class="hint">链接或 ID 锁定已有文件夹。留空使用 Eagle 侧栏中选中的文件夹。</span></label>
-<label>素材存放位置<select id="placement"><option value="existing">复用已有分类，缺少分类时放入目标文件夹</option><option value="direct">全部直接放入目标文件夹</option><option value="create">按类型分目录，补建缺少的分类</option></select></label>
-<div class="settings"><label class="inline">并发 <input type="range" id="pool" min="1" max="12" value="4"><output id="count">4</output></label>
-<label class="inline" id="overwrite-label"><input id="overwrite" type="checkbox">覆盖已存在版本</label></div>
-<p class="hint">会员账号使用无社区水印下载（watermark=false）。</p><div class="action"><button class="primary" id="start">开始同步</button></div>
+<details class="setup"><summary>首次使用？先登录 LibTV</summary>
+<p>安装 LibTV CLI 后，在终端运行 <code>libtv login web --open</code>，用能访问画布的账号完成登录。插件会沿用这次登录。当前下载方式需要 LibTV 会员。</p></details>
+<form id="form"><fieldset id="controls"><section class="card">
+<label for="project">LibTV 画布链接</label>
+<input id="project" required autocomplete="off" spellcheck="false" aria-describedby="project-help" placeholder="粘贴画布链接">
+<p id="project-help">打开要同步的画布，复制浏览器地址栏里的链接。</p>
+<label for="target">存入 Eagle 文件夹</label>
+<div class="row"><input id="target" autocomplete="off" spellcheck="false" aria-describedby="target-help" placeholder="使用 Eagle 侧栏当前选中的文件夹">
+<button id="browse" type="button" aria-controls="folder-picker" aria-expanded="false">选文件夹…</button></div>
+<p id="target-help">也可以右键 Eagle 左侧的目标文件夹，选择「复制链接」，粘贴到这里。</p>
+<section id="folder-picker" hidden aria-label="选择已有文件夹">
+<input id="folder-search" type="search" aria-label="搜索文件夹名称或路径" placeholder="搜索文件夹名称或上级路径">
+<button type="button" id="use-current">使用侧栏当前选中的文件夹</button>
+<div id="folder-results" aria-label="文件夹搜索结果"></div>
+<small id="folder-message" role="status"></small></section>
+<details id="advanced"><summary>高级选项</summary>
+<div class="options">
+<div class="pair"><div><label for="scope">同步范围</label><select id="scope"><option value="all">整张画布</option><option value="selected">指定节点</option></select></div>
+<div><label for="age-hours">最近更新（小时）</label><input id="age-hours" type="number" min="0" step="1" placeholder="不限"></div></div>
+<div id="node-field" hidden><label for="nodes">节点名称或 key</label><textarea id="nodes" rows="3" spellcheck="false" placeholder="每行一个节点"></textarea></div>
+<div><label for="placement">素材存放方式</label><select id="placement"><option value="existing">复用已有分类，缺少分类时直接入库</option><option value="direct">全部直接放入目标文件夹</option><option value="create">按类型分目录，补建缺少的分类</option></select></div>
+<div><label for="compare">比对本地下载目录</label><div class="row"><output id="compare-root">仅比对当前 Eagle 库</output><button type="button" id="compare">选择目录…</button><button type="button" id="clear-compare" hidden>移除</button></div></div>
+<label class="check"><input id="name-match" type="checkbox">无来源记录时，允许复用唯一同名、同格式、同大小的文件</label>
+<div class="pair"><div><label for="cli">LibTV CLI 路径</label><input id="cli" value="libtv" spellcheck="false"></div>
+<div><label for="pool">同时同步 <output id="count">4</output> 项</label><input type="range" id="pool" min="1" max="12" value="4"></div></div>
+<label class="check"><input id="overwrite" type="checkbox">重新下载并覆盖已有版本</label>
+</div></details>
+<footer><span>默认同步整张画布，跳过已有素材。</span><button type="submit" class="primary" id="start">开始同步</button></footer>
 </section></fieldset></form>
-<section class="progress card" aria-label="同步进度"><div class="line"><h2 id="phase" role="status">等待同步</h2><output id="speed">0.0 MB/s</output></div>
-<p id="inventory" hidden></p><output id="destination"></output><button type="button" id="cancel" hidden>停止同步</button><progress id="bar" value="0" max="1"></progress>
-<div class="line"><span id="totals">0 / 0</span><div class="counts"><span>成功 <b id="success">0</b></span><span>跳过 <b id="skipped">0</b></span><span>失败 <b id="failed">0</b></span></div></div>
-<details id="errors" hidden><summary><span>错误日志</span><button type="button" id="copy-errors">一键复制</button></summary><pre class="error" id="log"></pre></details></section>
+<section id="progress" class="card progress" aria-label="同步进度" hidden>
+<div class="line"><h2 id="phase" role="status">准备同步</h2><button type="button" id="cancel" hidden>停止同步</button></div>
+<div class="line"><output id="destination"></output><button type="button" id="open-target" hidden>打开目标文件夹</button></div>
+<progress id="bar" value="0" max="1"></progress>
+<div class="line"><span id="totals">0 / 0</span><span>成功 <b id="success">0</b> · 跳过 <b id="skipped">0</b> · 失败 <b id="failed">0</b></span></div>
+<small id="transfer" hidden></small><p id="inventory" hidden></p>
+<details id="errors" hidden><summary>查看错误日志</summary><button type="button" id="copy-errors">复制日志</button><pre class="error" id="log"></pre></details></section>
 </main><script type="module" src="renderer.js"></script></body></html>

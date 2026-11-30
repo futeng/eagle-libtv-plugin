@@ -1,31 +1,36 @@
-main { max-width: 780px; margin: auto; padding: 28px clamp(16px, 4vw, 40px); }
-.eyebrow { color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .14em; margin-bottom: 10px; }
-.hint { color: var(--dim); font-size: 12px; line-height: 1.5; margin: -4px 0 14px; }
-header, .line, .settings, .picker, .inline, .counts, nav { display: flex; align-items: center; gap: 12px; }
-header { margin-bottom: 24px; }
-header p { margin: 5px 0 0; color: var(--dim); font-size: 13px; }
-.card + .card, .progress { margin-top: 16px; }
-h1, h2 { margin: 0; }
-h1 { font-size: 23px; letter-spacing: -.045em; }
-h2 { font-size: 14px; }
+main { max-width: 760px; margin: auto; padding: clamp(18px, 4vw, 34px); }
+header, .line, .row, footer { display: flex; align-items: center; gap: 10px; }
+header { margin-bottom: 12px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 24px; letter-spacing: -.04em; }
+h2 { font-size: 15px; }
+.setup { margin: 0 0 16px; font-size: 13px; }
+.setup p { padding: 7px 0 0; }
 fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
-nav { gap: 2px; background: var(--line); width: fit-content; padding: 3px; border-radius: 9px; margin-bottom: 12px; }
-nav button { background: transparent; border: 0; color: var(--dim); padding: 7px 18px; min-height: 34px; }
-nav button[aria-pressed=true] { background: var(--surface); color: var(--accent); font-weight: 650; }
-.card { padding: 19px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; margin-bottom: 13px; }
-input, textarea { font-weight: 400; }
-.pair { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
-.settings { flex-wrap: wrap; justify-content: space-between; }
-.inline { gap: 8px; margin: 0; font-weight: 450; }
-.action { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; text-align: right; }
-.primary { min-width: 105px; }
-.progress { margin-top: 12px; }
-.line, .picker { justify-content: space-between; }
-#speed, #totals, .counts { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 12px; }
-b { color: var(--text); }
-progress { width: 100%; height: 6px; display: block; margin: 12px 0; accent-color: var(--accent); }
-details { margin-top: 16px; } details summary { cursor: pointer; } details summary button { float: right; padding: 3px 9px; font-size: 12px; } pre { max-height: 180px; overflow: auto; white-space: pre-wrap; }
-@media (max-width: 620px) { .pair { grid-template-columns: 1fr; } .action .primary { width: 100%; } .picker { align-items: flex-start; flex-wrap: wrap; } }
-.picker { padding: 10px; border: 1px dashed var(--line); border-radius: 8px; margin-bottom: 14px; }
-.picker output { overflow-wrap: anywhere; min-width: 0; } .picker button { flex: none; }
+.card { padding: clamp(16px, 3.5vw, 26px); border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+label { display: block; font-size: 14px; font-weight: 650; margin-bottom: 6px; }
+input:not([type=checkbox]), textarea, select { width: 100%; }
+.row input, .row output { flex: 1; min-width: 0; }
+.row output { overflow-wrap: anywhere; color: var(--dim); }
+.row button, footer button { flex: none; }
+p, footer span, small { color: var(--dim); font-size: 12px; }
+#project-help, #target-help { margin: 6px 0 20px; }
+#folder-picker { background: var(--inset); border: 1px solid var(--line); padding: 10px; margin: -8px 0 15px; border-radius: 8px; }
+#use-current { margin: 8px 0 4px; }
+#folder-results { max-height: 180px; overflow: auto; }
+#folder-results button { display: block; width: 100%; text-align: left; margin: 3px 0; overflow-wrap: anywhere; }
+#advanced { padding: 12px 0; border-block: 1px solid var(--line); }
+.options { display: grid; gap: 13px; padding: 14px 0 4px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 450; margin: 0; }
+footer, .line { justify-content: space-between; }
+footer { padding-top: 16px; }
+.primary { padding: 8px 20px; }
+.progress { margin-top: 16px; }
+.progress .line { margin: 4px 0; font-size: 12px; color: var(--dim); }
+.progress #destination { overflow-wrap: anywhere; }
+progress { width: 100%; height: 7px; display: block; margin: 12px 0; accent-color: var(--accent); }
+#inventory, #errors { margin-top: 10px; }
+#errors button { margin: 8px 0 0; }
+pre { max-height: 160px; overflow: auto; }
+@media(max-width:550px) { .pair { grid-template-columns: 1fr; } footer { flex-wrap: wrap; } }

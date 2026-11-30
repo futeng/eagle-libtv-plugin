@@ -352,3 +352,23 @@ test('按需补建分类，并发及重开后复用相同目录', async () => {
   }
   assert.deepEqual(api.folders.map(f=>f.name),['剧集','视频','Aroll','竖屏']);
 });
+
+test('文件夹选择器合并扁平和嵌套条目，同名目录分别绑定各自的 ID', async () => {
+  const { folderChoices, destination } = await import('./eagle-folders.js');
+  const rows = [
+    { id: 'alpha', name: '甲', children: [{ id: 'one', name: '镜头' }] },
+    { id: 'beta', name: '乙', children: ['two'] },
+    { id: 'one', name: '镜头' }, { id: 'two', name: '镜头' }
+  ];
+  const choices = folderChoices(rows);
+  assert.equal(choices.length, 4);
+  const first = choices.find(row => row.path === '甲 / 镜头');
+  const second = choices.find(row => row.path === '乙 / 镜头');
+  assert.equal(first.id, 'one');
+  assert.equal(second.id, 'two');
+  const api = { folder: { getById: async id => rows.find(row => row.id === id) } };
+  for (const { id } of [first, second]) {
+    const target = await destination(api, id, 'direct');
+    assert.equal(target.forAsset({}), id);
+  }
+});
