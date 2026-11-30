@@ -1,5 +1,6 @@
 import { followTheme } from '../../shared/theme.js';
-import { folderResolver, remoteImporter } from '../../shared/sync.js';
+import { destination } from '../../shared/eagle-folders.js';
+import { remoteImporter } from '../../shared/sync.js';
 import { createMediaIndex } from '../../shared/remote-import.js';
 import { inventory } from '../../shared/canvas-assets.js';
 import { canvasId, enumerateNodes, filterNodesByAge } from '../../shared/libtv-client.js';
@@ -7,7 +8,6 @@ import { runPool } from '../../shared/downloader.js';
 const $ = id => document.getElementById(id);
 let compareRoot = '', libraryGeneration = 0, activeAbort = null;
 const nodeCache = project => ({ get() { const v = localStorage.getItem('libtv-sync.nodes.' + project); return v ? JSON.parse(v) : null; }, set(v) { localStorage.setItem('libtv-sync.nodes.' + project, JSON.stringify(v)); } });
-function currentFolderId() { return String(location.href).match(/[?&]id=([^&]+)/i)?.[1] || null; }
 followTheme(); eagle.onLibraryChanged(() => libraryGeneration++);
 for (const field of ['cli', 'project', 'target']) { const key = 'libtv-sync.' + field; $(field).value = localStorage.getItem(key) ?? $(field).value; $(field).oninput = () => { const v = $(field).value.trim(); if (field !== 'project') localStorage.setItem(key, v); else { try { localStorage.setItem(key, canvasId(v)); } catch { localStorage.removeItem(key); } } }; }
 $('scope').onchange = () => { const selected = $('scope').value === 'selected'; $('node-field').hidden = !selected; $('nodes').required = selected; };
@@ -16,4 +16,80 @@ $('clear-compare').onclick = () => { compareRoot = ''; $('compare-root').textCon
 $('pool').oninput = () => $('count').textContent = $('pool').value;
 $('copy-errors').onclick = async () => { try { await navigator.clipboard.writeText($('log').textContent.trim()); $('copy-errors').textContent = '已复制'; setTimeout(() => $('copy-errors').textContent = '一键复制', 1200); } catch { $('phase').textContent = '复制失败，请手动复制'; } };
 $('cancel').onclick = () => activeAbort?.abort();
-$('form').onsubmit = async event => { event.preventDefault(); if ($('controls').disabled) return; const abort = new AbortController(); activeAbort = abort; $('cancel').hidden = false; $('start').hidden = true; const generation = libraryGeneration; const guard = () => { if (abort.signal.aborted) throw Error('同步已取消'); if (generation !== libraryGeneration) throw Error('资源库已切换，请重新同步'); }; const concurrency = Number($('pool').value); const targetValue = $('target').value.trim(); const folderId = targetValue.match(/^https?:\/\/[^/]+\/folder\?id=([^&]+)/i)?.[1] || (targetValue && !targetValue.includes('/') ? targetValue : null); const segments = targetValue && !folderId ? targetValue.split('/').map(s => s.trim()).filter(Boolean) : []; const baseFolderId = folderId || currentFolderId(); const resolver = await folderResolver(eagle, baseFolderId); const resolveTarget = names => resolver(baseFolderId ? names.slice(segments.length) : names); const counts = { success: 0, skipped: 0, failed: 0 }; let inventoryErrors = 0, total = 0, bytes = 0, speed = 0, last = performance.now(); const paint = () => { const done = counts.success + counts.skipped + counts.failed - inventoryErrors; $('bar').max = total || 1; $('bar').value = done; $('totals').textContent = done + ' / ' + total; for (const [k, v] of Object.entries(counts)) $(k).textContent = v; $('speed').textContent = speed.toFixed(1) + ' MB/s'; }; const log = m => { $('errors').hidden = false; $('log').append(document.createTextNode(m + '\n')); }; const report = (e, r) => { counts[r.status]++; if (r.error) log((e.name || e) + ' · ' + r.error.message); }; $('controls').disabled = true; $('errors').hidden = true; $('log').replaceChildren(); const timer = setInterval(() => { const n = performance.now(); speed = bytes / 1048576 * 1000 / (n - last); bytes = 0; last = n; paint(); }, 350); try { const projectId = canvasId($('project').value); const names = $('scope').value === 'all' ? null : $('nodes').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean); const nodes = await enumerateNodes(names, { projectId, cli: $('cli').value, concurrency, cache: names === null ? nodeCache(projectId) : null }, (d, n) => { guard(); $('phase').textContent = '枚举节点 ' + d + ' / ' + n; }, (k, e) => log(k + ' · ' + e.message)); const filtered = filterNodesByAge(nodes, Number($('age-hours').value)); const { assets, empty } = inventory(filtered, (k, e) => log(k + ' · ' + e.message)); total = assets.length; $('inventory').hidden = false; const describe = () => $('inventory').textContent = '枚举 ' + nodes.length + ' 个节点，筛选后 ' + filtered.length + ' 个 · ' + total + ' 个产物及引用 · ' + empty + ' 个节点无独立文件'; describe(); const mediaIndex = await createMediaIndex(eagle, compareRoot, $('name-match').checked, (n, e) => log(n + ' · ' + e.message), assets); const root = baseFolderId || await resolver(segments); const consume = remoteImporter(eagle, { projectId, cli: $('cli').value, watermark: 'false', folder: a => { const kind = a.node.nodeType || a.node.data.type || ''; const p = a.node.data.params || {}; const s = p.settings || {}; if (kind === 'image') return resolveTarget([...segments, '图片', '图片素材']); if (kind === 'video') return resolveTarget([...segments, '视频', 'Aroll', /竖/.test(String(s.ratio || '') + a.name) ? '竖屏' : '横屏']); if (kind === 'audio') return resolveTarget([...segments, '音频', /bgm|配乐|背景音乐|music/i.test([a.name, p.scene, p.audioTool, p.prompt].join(' ')) ? 'BGM' : '音效']); return root; }, mediaIndex, overwrite: $('overwrite').checked, signal: abort.signal, guard, onBytes: n => bytes += n, onTransfer: () => describe() }); await runPool(assets, concurrency, consume, report, abort.signal); $('phase').textContent = counts.failed ? '同步结束，部分素材失败' : '同步完成'; } catch (e) { log(e.message); $('phase').textContent = abort.signal.aborted ? '已停止同步' : '同步中止'; $('errors').open = true; } finally { clearInterval(timer); activeAbort = null; $('cancel').hidden = true; $('start').hidden = false; $('controls').disabled = false; paint(); } };
+$('form').onsubmit = async event => {
+  event.preventDefault();
+  if (activeAbort) return;
+  const abort = new AbortController();
+  activeAbort = abort;
+  $('controls').disabled = true;
+  $('cancel').hidden = false;
+  $('start').hidden = true;
+  const generation = libraryGeneration;
+  function guard() {
+    if (abort.signal.aborted) throw Error('同步已取消');
+    if (generation !== libraryGeneration) throw Error('资源库已切换，请重新同步');
+  }
+  const concurrency = Number($('pool').value);
+  const counts = { success: 0, skipped: 0, failed: 0 };
+  let total = 0, bytes = 0, speed = 0, last = performance.now(), scanFailures = 0;
+  function paint() {
+    const done = counts.success + counts.skipped + counts.failed;
+    $('bar').max = total || 1;
+    $('bar').value = done;
+    $('totals').textContent = done + ' / ' + total;
+    for (const [key, value] of Object.entries(counts)) $(key).textContent = value;
+    $('failed').textContent = counts.failed + scanFailures;
+    $('speed').textContent = speed.toFixed(1) + ' MB/s';
+  }
+  function log(value) {
+    $('errors').hidden = false;
+    $('log').append(document.createTextNode(value + '\n'));
+  }
+  function scanError(key, error) { scanFailures++; log(key + ' · ' + error.message); }
+  $('errors').hidden = true;
+  $('inventory').hidden = true;
+  $('log').replaceChildren();
+  $('destination').textContent = '';
+  $('phase').textContent = '正在确认目标文件夹';
+  const timer = setInterval(() => {
+    const now = performance.now();
+    speed = bytes / 1048576 * 1000 / (now - last);
+    bytes = 0; last = now; paint();
+  }, 350);
+  try {
+    const projectId = canvasId($('project').value), cli = $('cli').value;
+    const target = await destination(eagle, $('target').value, $('placement').value, guard);
+    $('destination').textContent = '目标：' + target.name + ' · ' + target.id;
+    const names = $('scope').value === 'all' ? null : $('nodes').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const nodes = await enumerateNodes(names, { projectId, cli, concurrency, cache: names === null ? nodeCache(projectId) : null },
+      (done, size) => { guard(); $('phase').textContent = '枚举节点 ' + done + ' / ' + size; }, scanError);
+    const filtered = filterNodesByAge(nodes, Number($('age-hours').value));
+    const { assets, empty } = inventory(filtered, scanError);
+    total = assets.length;
+    $('inventory').hidden = false;
+    $('inventory').textContent = '枚举 ' + nodes.length + ' 个节点，筛选后 ' + filtered.length + ' 个 · ' +
+      total + ' 个产物及引用 · ' + empty + ' 个节点无独立文件';
+    const mediaIndex = await createMediaIndex(eagle, compareRoot, $('name-match').checked, (n,e) => log(n + ' · ' + e.message), assets);
+    guard();
+    const consume = remoteImporter(eagle, { projectId, cli, watermark: 'false', folder: target.forAsset,
+      mediaIndex, overwrite: $('overwrite').checked, signal: abort.signal, guard, onBytes: n => bytes += n });
+    $('phase').textContent = '正在同步素材';
+    await runPool(assets, concurrency, consume, (asset, result) => {
+      counts[result.status]++;
+      if (result.error) log(asset.name + ' · ' + result.error.message);
+    }, abort.signal);
+    guard();
+    $('phase').textContent = counts.failed || scanFailures ? '同步结束，部分素材失败' : '同步完成';
+  } catch (error) {
+    log(error.message);
+    $('phase').textContent = abort.signal.aborted ? '已停止同步' : '同步中止';
+    $('errors').open = true;
+  } finally {
+    clearInterval(timer);
+    activeAbort = null;
+    $('cancel').hidden = true;
+    $('start').hidden = false;
+    $('controls').disabled = false;
+    speed = 0; paint();
+  }
+};

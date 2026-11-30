@@ -294,3 +294,61 @@ test('同名本地文件仅在明确启用且唯一同规格时可复用', async
   const ambiguous=await createMediaIndex(api,root,true,()=>{},[asset,{...asset,urlKey:'other'}]);
   assert.equal(ambiguous.names.size,0);
 });
+
+test('Eagle 文件夹链接精确入库，重复同步不创建目录或素材', async t => {
+  const { destination } = await import('./eagle-folders.js');
+  const api = mockEagle(await temporary(t));
+  const target = { id:'MTESTROOT1234', name:'本集', children:[] };
+  const forbidden = () => { throw Error('直接模式不应查询目录树或建目录'); };
+  api.folder = { getById: async id => id === target.id && target, getAll: forbidden, create: forbidden, createSubfolder: forbidden };
+  const link = 'http://localhost:41595/folder?id=' + target.id;
+  const asset = { nodeKey:'t-shot', nodeType:'text', name:'旁白', data:{content:['测试']} };
+  for (let i = 0; i < 2; i++) {
+    const route = await destination(api, link, 'direct');
+    assert.equal(route.id, target.id);
+    const sync = remoteImporter(api, { projectId:'demo', folder:route.forAsset });
+    assert.equal(await sync(asset), i === 0 ? 'success' : 'skipped');
+  }
+  assert.equal(api.items.length, 1);
+  assert.deepEqual(api.items[0].folders, [target.id]);
+  await assert.rejects(destination(api, link.replace(target.id,'MUNKNOWN1234')), /找不到/);
+  await assert.rejects(destination(api, 'http://localhost:41595/item?id=OTHER'), /链接/);
+});
+
+test('嵌套目录和同名异父目录，默认只复用，缺失分类回到目标 ID', async () => {
+  const { destination } = await import('./eagle-folders.js');
+  const leaf = {id:'image-here',name:'图片素材'}, parent = {id:'images',name:'图片',children:[leaf]};
+  const root = {id:'MROOT00000001', name:'剧集', children:[parent]};
+  const other = { id:'other',name:'剧集',children:[{id:'other-i',name:'图片',children:[{id:'wrong',name:'图片素材'}]}] };
+  let created = 0;
+  const api = {folder:{getAll:async()=>[other,root],getById:async id=>id===root.id && root,
+    getSelected:async()=>[root],createSubfolder:async()=>{created++;},create:async()=>{created++;}}};
+  const image = {kind:'image',node:{data:{}}}, audio = {kind:'audio',node:{data:{}}};
+  for (const input of ['', root.id, 'http://localhost:41595/folder/?view=grid&id='+root.id+'#top']) {
+    const route = await destination(api,input);
+    assert.deepEqual(await Promise.all(Array.from({length:12},()=>route.forAsset(image))),Array(12).fill(leaf.id));
+    assert.equal(await route.forAsset(audio), root.id);
+  }
+  root.children.push({id:'duplicate',name:'图片'});
+  await assert.rejects((await destination(api,root.id)).forAsset(image), /多个/);
+  api.folder.getSelected=async()=>[];
+  await assert.rejects(destination(api,''), /选中/);
+  assert.equal(created,0);
+});
+
+test('按需补建分类，并发及重开后复用相同目录', async () => {
+  const { destination } = await import('./eagle-folders.js');
+  const api=mockEagle('unused');
+  const root=await api.folder.create({name:'剧集'});
+  api.folder.getById=async id=>api.folders.find(f=>f.id===id);
+  const video={kind:'video',name:'片段',meta:{width:720,height:1280},node:{data:{}}};
+  const input='http://localhost:41595/folder?id='+root.id;
+  let expected;
+  for (let i=0;i<2;i++) {
+    const route=await destination(api,input,'create');
+    const ids=await Promise.all(Array.from({length:12},()=>route.forAsset(video)));
+    expected ??= ids[0];
+    assert.ok(ids.every(id=>id===expected));
+  }
+  assert.deepEqual(api.folders.map(f=>f.name),['剧集','视频','Aroll','竖屏']);
+});

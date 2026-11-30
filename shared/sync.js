@@ -7,28 +7,7 @@ import { atomicWrite, companion, locate, decodeSidecar, statIfPresent, summary }
 const { pathToFileURL } = native('url');
 const mediaExtensions = new Set('mp4 mov webm mkv png jpg jpeg webp'.split(' '));
 
-function parentId(folder) {
-  const raw = folder?.parent ?? folder?.parentId ?? folder?.parent_id ?? null;
-  return raw && typeof raw === 'object' ? raw.id : raw;
-}
-export async function folderResolver(api, rootId = null) {
-  const index = new Map();
-  const key = (parent, name) => JSON.stringify([String(parent || ''), name]);
-  for (const folder of await api.folder.getAll()) index.set(key(parentId(folder), folder.name), folder.id);
-  return async segments => {
-    let parent = rootId;
-    for (const name of segments.filter(Boolean)) {
-      const k = key(parent, name);
-      if (!index.has(k)) {
-        const pending = (parent ? api.folder.createSubfolder(parent, { name }) : api.folder.create({ name }))
-          .then(folder => folder.id).catch(error => { index.delete(k); throw error; });
-        index.set(k, pending);
-      }
-      parent = await index.get(k);
-    }
-    return parent;
-  };
-}
+export { folderResolver } from './eagle-folders.js';
 
 export async function scanLocal(root, visitFolder) {
   const files = [];
