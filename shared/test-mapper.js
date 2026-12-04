@@ -465,8 +465,8 @@ test('最近六小时按节点时间筛选，包含边界与引用，超过十�
   assert.equal(inventory(filtered, assert.fail).assets.length, 25);
 });
 
-test('262 个节点的画布只查少量视频，等待生成、失败重试、重启和原地更新', { skip: process.platform === 'win32' }, async t => {
-  const { checkVideos } = await import('./video-watch.js');
+test('自动接收分批补齐历史及四类新素材，只查询有限节点并重试失败项', { skip: process.platform === 'win32' }, async t => {
+  const { checkAssets } = await import('./video-watch.js');
   const dir = await temporary(t), cli = path.join(dir, 'libtv');
   await fs.writeFile(cli, `#!/usr/bin/env node
 const fs=require('node:fs'), path=require('node:path'), dir=__dirname;
@@ -476,27 +476,29 @@ fs.appendFileSync(path.join(dir,'calls'),key+'\\n');
 if (key==='list') console.log(JSON.stringify({projectUuid:'demo',scope:'all',count:data.length,nodes:data.map(n=>({id:n.nodeKey,type:n.nodeType,name:n.nodeKey}))}));
 else console.log(JSON.stringify(data.find(n=>n.nodeKey===key)));
 `, { mode: 0o700 });
-  const videos = [{nodeKey:'v-old',nodeType:'video',data:{url:['https://example.org/old.mp4']}}];
-  const rows = [...Array.from({length:261}, (_,i)=>({nodeKey:'i-'+i,nodeType:'image'})), ...videos];
-  let binding = { cli, projectId:'demo', startedAt:Date.now() };
+  const rows = Array.from({length:262}, (_,i) => ({ nodeKey:'i-'+i, nodeType:'image', data:{} }));
+  rows.push({nodeKey:'v-old',nodeType:'video',data:{url:['https://example.org/old.mp4']}});
+  let binding = { cli, projectId:'demo' };
   const imported = [];
   let fail = false;
   async function run() {
     await fs.writeFile(path.join(dir,'fixture.json'),JSON.stringify(rows));
     await fs.writeFile(path.join(dir,'calls'),'');
-    const result = await checkVideos(binding, async a => {
-      if (fail) throw Error('暂时不可用');
-      imported.push(a.url); return 'success';
+    const result = await checkAssets(binding, async a => {
+      if (fail && a.kind === 'video') throw Error('暂时不可用');
+      imported.push(a); return 'success';
     });
     const calls = (await fs.readFile(path.join(dir,'calls'),'utf8')).trim().split('\n');
     assert.equal(calls[0],'list');
-    assert.ok(calls.length <= 4, String(calls.length));
+    assert.ok(calls.length <= 7);
     return result;
   }
-  assert.equal((await run()).imported,0);
+  assert.equal((await run()).imported,1);
   const fresh = {nodeKey:'v-new',nodeType:'video',data:{taskInfo:{status:1}}};
-  rows.push(fresh);
-  assert.equal((await run()).imported,0);
+  rows.push(fresh, {nodeKey:'a-song',nodeType:'audio',data:{url:['https://example.org/bgm.wav']}},
+    {nodeKey:'i-photo',nodeType:'image',data:{url:['https://example.org/photo.jpg']}},
+    {nodeKey:'t-note',nodeType:'text',data:{content:'文字',params:{imageList:[{url:'https://example.org/ref.jpg',label:'参考图'}]}}});
+  assert.equal((await run()).imported,4);
   fresh.data = {url:['https://example.org/new.mp4'],taskInfo:{status:2}};
   fail=true;
   assert.equal((await run()).errors.length,1);
@@ -504,9 +506,10 @@ else console.log(JSON.stringify(data.find(n=>n.nodeKey===key)));
   binding=JSON.parse(JSON.stringify(binding));
   assert.equal((await run()).imported,1);
   assert.equal((await run()).imported,0);
-  videos[0].data.url=['https://example.org/redo.mp4'];
+  fresh.data.url=['https://example.org/redo.mp4'];
   assert.equal((await run()).imported,1);
-  assert.deepEqual(imported,[fresh.data.url[0],videos[0].data.url[0]]);
+  assert.deepEqual(imported.map(a=>a.text ?? a.url.split('/').pop()).sort(),
+    ['bgm.wav','new.mp4','old.mp4','photo.jpg','redo.mp4','ref.jpg','文字'].sort());
 });
 
 test('全画布缓存命中仍读取最新名单，先同步新节点；指定节点跳过列表', {skip:process.platform==='win32'}, async t => {
@@ -558,4 +561,95 @@ test('Eagle 入库通知仅报告成功项，可汇总、静音或关闭，失�
   receipt.record('已保存', 'success');
   await receipt.flush();
   assert.equal(warning.mock.callCount(), 1);
+});
+
+test('册次、单元、页码和镜头规则定位已有 Eagle 目录；不匹配或多个候选走默认目录', async t => {
+  const { assetDestination } = await import('./eagle-folders.js');
+  const api = mockEagle(await temporary(t));
+  const folder = async (parent, name) => (await api.folder.createSubfolder(parent, {name})).id;
+  const fallback = await folder(null, '待归档'), shot = await folder(null, '单镜归档');
+  const upper = await folder(null, '四上'), lower = await folder(null, '四下');
+  const u5 = await folder(upper, 'U5-The-weather-and-us'), u6 = await folder(upper, 'U6-Other');
+  const page = await folder(u5,'u5-p56-ep29'), p55 = await folder(u5,'u5-p55-ep28');
+  const p5 = await folder(u5,'u5-p5-ep1');
+  await folder(u6,'u6-p56-ep31');
+  await folder(await folder(lower,'U5-unit'),'u5-p55-ep88');
+  const five = await folder(await folder(await folder(null,'五年级下册'),'U5-unit'),'P55-new');
+  api.folder.getById = async id => api.folders.find(f => f.id === id);
+  const rules = '4a-p55-s04 = http://localhost:41595/folder?id=' + shot;
+  const routes = await assetDestination(api, fallback, 'template', rules);
+  const root = async name => (await routes.projectFor({name})).id;
+  assert.equal(await root('4a-u5-p56-20261204144740-s01-v3'), page);
+  assert.equal(await root('4a-P55-s040'), p55);
+  assert.equal(await root('4a-U5-P55-20261204-S04-v3'), shot);
+  assert.equal(await root('4A-P55-S04'), shot);
+  assert.equal(await root('4A-P5-S04'), p5);
+  assert.equal(await root('5b-p55-S01'), five);
+  for (const name of ['全局参考图','4A-P56-S01','4A-U9-P55','5a-p55','4a-p550','4A-P55X']) assert.equal(await root(name),fallback);
+  const targets = await Promise.all(['video','image','audio','text'].map(kind =>
+    routes.forAsset({name:'4A-U5-P56-s01',kind,node:{data:{}},meta:{width:10,height:20}})));
+  const fullPath = id => {
+    const parts = [];
+    while (id && id !== page) { const f=api.folders.find(f=>f.id===id); parts.unshift(f.name); id=f.parent; }
+    assert.equal(id,page); return parts.join('/');
+  };
+  assert.deepEqual(targets.map(fullPath),['视频/Aroll/竖屏','图片/图片素材','音频/音效','文档']);
+  await assert.rejects(assetDestination(api, fallback, 'template', '4a-p55 = missing'),/找不到/);
+  await assert.rejects(assetDestination(api, fallback, 'template', rules+'\n'+rules),/重复/);
+  api.folders.splice(api.folders.findIndex(f => f.id === shot),1);
+  const restored = await assetDestination(api, fallback, 'template', rules, undefined, {validateRules:false});
+  assert.equal((await restored.projectFor({name:'4a-p55-s04'})).id,fallback);
+});
+
+test('后台正在比对时点击更新，旧任务停止入库，新任务使用新 ID，错误配置保留上次绑定', async t => {
+  const { bindAssetWatch } = await import('../plugins/eagle-libtv-sync/watch-controls.js');
+  const dir = await temporary(t), api = mockEagle(dir);
+  const cli = path.join(dir, 'libtv');
+  if (process.platform === 'win32') return t.skip('测试 CLI 使用 shebang');
+  await fs.writeFile(cli, `#!/usr/bin/env node
+const key=process.argv[3];
+console.log(JSON.stringify(key==='list'?{scope:'all',projectUuid:'demo',count:1,nodes:[{id:'t',type:'text',name:'note'}]}:{nodeKey:'t',name:'note',nodeType:'text',data:{content:['hello']}}));
+`, {mode:0o700});
+  const oldFolder = await api.folder.create({name:'旧'}), newFolder = await api.folder.create({name:'新'});
+  api.folder.getById = async id => api.folders.find(f=>f.id===id);
+  api.library = {path:'test-library'};
+  let check;
+  api.onPluginShow = fn => { check=fn; }; api.onPluginRun = () => {};
+  const fields = new Map();
+  const el = id => { if (!fields.has(id)) fields.set(id,{value:'',textContent:''}); return fields.get(id); };
+  const storage = new Map();
+  const globals = {eagle:api, document:{getElementById:el}, localStorage:{getItem:k=>storage.get(k)??null,
+    setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+  t.after(()=>{if(el('watch').onclick && !el('update-watch').hidden) el('watch').onclick();});
+  for (const [k,v] of Object.entries(globals)) {
+    const desc = Object.getOwnPropertyDescriptor(globalThis,k);
+    Object.defineProperty(globalThis,k,{configurable:true,value:v});
+    t.after(()=>desc?Object.defineProperty(globalThis,k,desc):delete globalThis[k]);
+  }
+  el('project').value='demo'; el('cli').value=cli; el('placement').value='direct';
+  let target=oldFolder.id;
+  const delivered = [];
+  const notices = name => ({record:()=>delivered.push(name),flush:()=>{}});
+  const watch = bindAssetWatch({value:()=>target},()=>false,()=>'',notices);
+  await el('watch').onclick();
+  let signalEntered, unblock;
+  const entered = new Promise(resolve => { signalEntered = resolve; });
+  const released = new Promise(resolve => { unblock = resolve; });
+  const get=api.item.get;
+  api.item.get=async opts=>{signalEntered(); await released; return get(opts);};
+  check();
+  await entered;
+  target=newFolder.id;
+  const updating=el('update-watch').onclick();
+  unblock(); await updating;
+  assert.equal(watch.configuring(),false);
+  assert.equal(api.items.length,0);
+  check();
+  for(let i=0;i<200 && !delivered.length;i++) await new Promise(r=>setTimeout(r,20));
+  assert.deepEqual(delivered,['新']);
+  assert.deepEqual(api.items[0].folders,[newFolder.id]);
+  el('route-rules').value='invalid rule';
+  await el('update-watch').onclick();
+  assert.match(el('watch-config-message').textContent,/未应用/);
+  assert.equal(JSON.parse(storage.get('libtv-sync.video-watch.v1')).folderId,newFolder.id);
 });

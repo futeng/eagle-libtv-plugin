@@ -178,6 +178,7 @@ export function remoteImporter(api, { projectId, folder, overwrite, onBytes, gua
         item.tags = [...new Set([...item.tags.filter(t => !/^libtv:(pending$|url:|res:|ver:|type:|status:)/.test(t)), ...tags])];
         await save(item);
       }
+      guard();
       await attach(item, targetFolder);
       index.record(item);
       return 'skipped';
@@ -192,9 +193,9 @@ export function remoteImporter(api, { projectId, folder, overwrite, onBytes, gua
         const partial = path.join(dir, 'media.tmp');
         let responseType = null;
         if (a.text !== undefined) await fs.writeFile(partial, a.text);
-        else if (cli) {
+        else if (cli && !a.referenceOnly) {
           const files = await downloadNode(cli, a.node.nodeKey, projectId, dir, watermark);
-          file = files[a.index] || files[0];
+          file = files[a.index];
           if (!file) throw Error('LibTV CLI 未返回对应产物文件');
           onTransfer('download');
         } else {
@@ -217,6 +218,7 @@ export function remoteImporter(api, { projectId, folder, overwrite, onBytes, gua
       tags.push('libtv:bytes:' + (await fs.stat(file)).size);
       const options = { name: a.name, tags: [...tags, 'libtv:pending'], folders: targetFolder ? [targetFolder] : [],
         annotation: summary(g.prompt || '') };
+      guard();
       let target = item;
       let previous = old;
       const adopt = !target && source?.item && !tag(source.item, 'libtv:key:');

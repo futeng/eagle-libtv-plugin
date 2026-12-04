@@ -11,7 +11,7 @@ export function urlIdentity(value) {
   return hash(url.href);
 }
 const mimeTypes = {
-  'text/plain':'txt', 'application/json':'json', 'text/csv':'csv',
+  'text/markdown':'md', 'application/pdf':'pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx', 'text/plain':'txt', 'application/json':'json', 'text/csv':'csv',
   'video/mp4':'mp4', 'video/quicktime':'mov', 'video/webm':'webm','video/x-matroska':'mkv',
   'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/avif':'avif','image/gif':'gif',
   'image/tiff':'tif','image/bmp':'bmp','image/svg+xml':'svg','audio/mpeg':'mp3','audio/mp3':'mp3',
@@ -35,10 +35,12 @@ export function outputs(node) {
       name: index ? base + ' (' + (index + 1) + ')' : base, kind: meta.kind || node.nodeType || d.type });
   }
   const kind = node.nodeType || d.type;
-  if (!assets.length && ['text','script','storyboard'].includes(kind)) {
-    const text = kind === 'text' ? (d.content ?? []).join('\n') : JSON.stringify(node, null, 2);
+  if (!assets.length && ['text','script','storyboard','document'].includes(kind)) {
+    const plain = typeof d.content === 'string' || (Array.isArray(d.content) && d.content.every(s => typeof s === 'string'));
+    const asText = (kind === 'text' || kind === 'document') && (plain || d.content == null && kind === 'text');
+    const text = asText ? [].concat(d.content ?? []).join('\n') : JSON.stringify(node, null, 2);
     assets.push({ node, index: 0, meta: { byteSize: native('buffer').Buffer.byteLength(text) }, url: '', text,
-      urlKey: hash(text), resourceId: '', name: base, ext: kind === 'text' ? 'txt' : 'json', kind });
+      urlKey: hash(text), resourceId: '', name: base, ext: asText ? 'txt' : 'json', kind });
   }
   return assets;
 }
@@ -67,7 +69,7 @@ export function inventory(nodes, onError) {
           const refNode = { nodeKey: ref.nodeId || 'ref-' + urlKey, name: ref.label || ref.nodeId || kind, nodeType: kind,
             data: { type: kind, url: [ref.url], resourceIds: [ref.resourceId || ''],
               resourceMeta: { items: [{ ...ref, kind }] } } };
-          refs.set(urlKey, outputs(refNode)[0]);
+          refs.set(urlKey, { ...outputs(refNode)[0], referenceOnly: true });
         }
       }
     } catch (error) { onError(node.name || node.nodeKey, error); }

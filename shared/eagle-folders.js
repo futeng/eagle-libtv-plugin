@@ -106,14 +106,21 @@ const projectTemplate = [
   ['视频', 'Aroll', '横屏'], ['视频', 'Aroll', '竖屏'], ['视频', 'Broll'], ['视频', '其他素材'],
   ['音频', 'BGM'], ['音频', '音效'], [documentFolder]
 ];
-const documentExtensions = new Set(['txt', 'json', 'csv']);
+const documentExtensions = new Set(['txt', 'json', 'csv', 'md', 'pdf', 'docx']);
 const documentKinds = new Set(['text', 'script', 'storyboard', 'document']);
 
 function category(asset) {
-  const kind = asset.kind || asset.node.nodeType || asset.node.data.type;
+  let kind = asset.kind || asset.node.nodeType || asset.node.data.type;
   const params = asset.node.data.params || {};
   const ext = extension(asset);
-  if (documentExtensions.has(ext) || (!ext && documentKinds.has(kind))) return [documentFolder];
+  if (documentExtensions.has(ext) || documentKinds.has(kind)) return [documentFolder];
+  if (!['image', 'audio', 'video'].includes(kind)) {
+    const mimeKind = (asset.meta?.mimeType || '').split('/')[0];
+    if (['image', 'audio', 'video'].includes(mimeKind)) kind = mimeKind;
+    else if (/^(png|jpe?g|webp|avif|gif|tiff?|bmp|svg|heic)$/.test(ext)) kind = 'image';
+    else if (/^(mp4|m4v|mov|webm|mkv)$/.test(ext)) kind = 'video';
+    else if (/^(mp3|wav|m4a|aac|ogg|flac|opus|aiff?)$/.test(ext)) kind = 'audio';
+  }
   if (kind === 'image') return ['图片', '图片素材'];
   if (kind === 'audio') {
     const text = [asset.name, params.scene, params.audioTool, params.prompt].join(' ');
@@ -156,5 +163,74 @@ export async function destination(api, input, layout = 'template', guard = () =>
     const isDocument = parts[0] === documentFolder;
     if (layout !== 'template' && isDocument && folder.name === documentFolder) return id;
     return await resolve(parts, { start: id, create: isDocument || layout === 'create' }) || id;
+  } };
+}
+
+// A page is identified by the grade, unit and page directories together.
+// Folder IDs keep identically named pages in different projects distinct.
+function pageIndex(folders) {
+  const pages = new Map();
+  for (const [id, page] of folders) {
+    const p = /^(?:u(\d+)[-_ ])?p(\d+)(?=$|[-_ ])/i.exec(page.name);
+    if (!p) continue;
+    const unit = folders.get(page.parent);
+    const u = /^u(\d+)(?=$|[-_ ])/i.exec(unit?.name || '');
+    if (!u || (p[1] && +p[1] !== +u[1])) continue;
+    const grade = folders.get(unit.parent)?.name.trim() || '';
+    const g = /^([一二三四五六七八九1-9])(?:年级)?([上下])(?:册)?$/.exec(grade);
+    const book = g ? (Number(g[1]) || ' 一二三四五六七八九'.indexOf(g[1])) + (g[2] === '上' ? 'A' : 'B') : grade.toUpperCase();
+    if (!/^[1-9][AB]$/.test(book)) continue;
+    for (const key of [book + '-P' + Number(p[2]), book + '-U' + Number(u[1]) + '-P' + Number(p[2])]) {
+      pages.set(key, pages.has(key) ? null : id);
+    }
+  }
+  return pages;
+}
+
+const assetPrefix = /^([1-9][ab])[-_](?:u(\d+)[-_])?p(\d+)(?=$|[-_. ])/i;
+function prefixParts(name) {
+  const m = assetPrefix.exec(name);
+  if (!m) return null;
+  const shot = /(?:^|[-_])s(\d+)(?=$|[-_. ])/i.exec(name.slice(m[0].length));
+  return { book: m[1].toUpperCase(), unit: m[2] && +m[2], page: +m[3], shot: shot && +shot[1] };
+}
+function routeKeys({ book, unit, page, shot }) {
+  const pages = [book + '-P' + page];
+  if (unit != null) pages.unshift(book + '-U' + unit + '-P' + page);
+  return shot == null ? pages : [...pages.map(p => p + '-S' + shot), ...pages];
+}
+
+export async function assetDestination(api, input, layout, ruleText = '', guard = () => {}, { validateRules = true } = {}) {
+  const folders = folderMap(await api.folder.getAll());
+  guard();
+  const pages = pageIndex(folders), rules = new Map();
+  for (const [i, line] of ruleText.split(/\r?\n/).entries()) {
+    if (!line.trim()) continue;
+    const m = /^\s*([1-9][ab][-_](?:u\d+[-_])?p\d+(?:[-_]s\d+)?)\s*=\s*(.+?)\s*$/i.exec(line);
+    if (!m) throw Error('第 ' + (i + 1) + ' 行请填写「前缀 = Eagle 文件夹链接或 ID」');
+    const { id } = parseTarget(m[2]);
+    if (!id || (validateRules && !folders.has(id))) throw Error('第 ' + (i + 1) + ' 行的文件夹在当前资源库中找不到');
+    const key = routeKeys(prefixParts(m[1]))[0];
+    if (rules.has(key)) throw Error('重复的目录规则：' + m[1]);
+    rules.set(key, id);
+  }
+  const fallback = await destination(api, input, layout, guard);
+  const roots = new Map([[fallback.id, Promise.resolve(fallback)]]);
+  function projectFor(asset) {
+    guard();
+    const prefix = prefixParts(asset.node?.name || asset.name);
+    let id = fallback.id;
+    if (prefix) {
+      const keys = routeKeys(prefix);
+      const explicit = keys.find(key => rules.has(key));
+      const pageKey = routeKeys({ ...prefix, shot: null })[0];
+      const candidate = explicit ? rules.get(explicit) : pages.get(pageKey);
+      if (folders.has(candidate)) id = candidate;
+    }
+    if (!roots.has(id)) roots.set(id, destination(api, id, layout, guard));
+    return roots.get(id);
+  }
+  return { ...fallback, projectFor, async forAsset(asset) {
+    return (await projectFor(asset)).forAsset(asset);
   } };
 }

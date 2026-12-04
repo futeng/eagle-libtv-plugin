@@ -9,10 +9,10 @@
 <label for="project">LibTV 画布链接</label>
 <input id="project" required autocomplete="off" spellcheck="false" aria-describedby="project-help" placeholder="粘贴画布链接">
 <p id="project-help">打开要同步的画布，复制浏览器地址栏里的链接。</p>
-<label for="target">存入 Eagle 文件夹</label>
+<label for="target">默认 Eagle 文件夹（未匹配时存入）</label>
 <div class="row"><input id="target" autocomplete="off" spellcheck="false" aria-describedby="target-help" placeholder="使用 Eagle 侧栏当前选中的文件夹">
 <button id="browse" type="button" aria-controls="folder-picker" aria-expanded="false">选文件夹…</button></div>
-<p id="target-help">也可以右键 Eagle 左侧的目标文件夹，选择「复制链接」，粘贴到这里。</p>
+<p id="target-help">按素材名称匹配「册 → 单元 → 页」；未匹配时存入这里。右键 Eagle 文件夹 → 复制链接即可指定。</p>
 <section id="folder-picker" hidden aria-label="选择已有文件夹">
 <input id="folder-search" type="search" aria-label="搜索文件夹名称或路径" placeholder="搜索文件夹名称或上级路径">
 <button type="button" id="use-current">使用侧栏当前选中的文件夹</button>
@@ -23,6 +23,7 @@
 <div class="pair"><div><label for="scope">同步范围</label><select id="scope"><option value="all">整张画布</option><option value="selected">指定节点</option></select></div>
 <div><label for="age-hours">最近更新（小时）</label><input id="age-hours" type="number" min="0" step="1" placeholder="不限"></div></div>
 <div id="node-field" hidden><label for="nodes">节点名称或 key</label><textarea id="nodes" rows="3" spellcheck="false" placeholder="每行一个节点"></textarea></div>
+<div><label for="route-rules">指定前缀的目标文件夹（可选）</label><textarea id="route-rules" rows="2" spellcheck="false" placeholder="4A-P55-S04 = Eagle 文件夹链接或 ID"></textarea><p>每行一条。可指定整页或单个镜头，忽略大小写。指定规则优先于自动查找。</p></div>
 <div><label for="placement">素材存放方式</label><select id="placement"><option value="template" selected>初始化完整项目目录（默认）</option><option value="existing">复用媒体分类，文档自动归档</option><option value="direct">全部直接放入目标文件夹</option><option value="create">按类型分目录，补建缺少的分类</option></select></div>
 <div><label for="compare">比对本地下载目录</label><div class="row"><output id="compare-root">仅比对当前 Eagle 库</output><button type="button" id="compare">选择目录…</button><button type="button" id="clear-compare" hidden>移除</button></div></div>
 <label class="check"><input id="name-match" type="checkbox">无来源记录时，允许复用唯一同名、同格式、同大小的文件</label>
@@ -31,12 +32,12 @@
 <label class="check"><input id="notify-success" type="checkbox" checked>素材成功入库时显示 Eagle 通知</label>
 <label class="check"><input id="overwrite" type="checkbox">重新下载并覆盖已有版本</label>
 </div></details>
-<footer><button type="button" id="watch" aria-describedby="watch-status">自动收新视频</button><button type="submit" class="primary" id="start">开始同步</button></footer>
-<p id="watch-status" role="status">开启后，Eagle 会在后台将新视频收进这个文件夹。</p>
+<footer><button type="button" id="watch" aria-describedby="watch-status">开启自动接收</button><button type="button" id="update-watch" hidden>更新配置</button><button type="submit" class="primary" id="start">开始同步</button></footer>
+<p id="watch-binding"></p><p id="watch-config-message" role="status"></p><p id="watch-status" role="status">后台接收视频、图片、音频和文档。开启后修改目录或规则，请点「更新配置」。</p>
 </section></fieldset></form>
 <section id="progress" class="card progress" aria-label="同步进度" hidden>
 <div class="line"><h2 id="phase" role="status">准备同步</h2><button type="button" id="cancel" hidden>停止同步</button></div>
-<div class="line"><output id="destination"></output><button type="button" id="open-target" hidden>打开目标文件夹</button></div>
+<div class="line"><output id="destination"></output><button type="button" id="open-target" hidden>打开默认文件夹</button></div>
 <progress id="bar" value="0" max="1"></progress>
 <div class="line"><span id="totals">0 / 0</span><span>成功 <b id="success">0</b> · 跳过 <b id="skipped">0</b> · 失败 <b id="failed">0</b></span></div>
 <small id="transfer" hidden></small><p id="inventory" hidden></p>

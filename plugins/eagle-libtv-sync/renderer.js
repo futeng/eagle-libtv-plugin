@@ -1,8 +1,8 @@
 import { importNotice } from './import-notice.js';
-import { bindVideoWatch } from './watch-controls.js';
+import { bindAssetWatch } from './watch-controls.js';
 import { bindFolderPicker } from './folder-picker.js';
 import { followTheme } from '../../shared/theme.js';
-import { destination } from '../../shared/eagle-folders.js';
+import { assetDestination } from '../../shared/eagle-folders.js';
 import { remoteImporter } from '../../shared/sync.js';
 import { createMediaIndex } from '../../shared/remote-import.js';
 import { inventory, outputs } from '../../shared/canvas-assets.js';
@@ -13,8 +13,11 @@ let compareRoot = '', libraryGeneration = 0, activeAbort = null;
 const nodeCache = project => ({ get() { const v = localStorage.getItem('libtv-sync.nodes.' + project); return v ? JSON.parse(v) : null; }, set(v) { localStorage.setItem('libtv-sync.nodes.' + project, JSON.stringify(v)); } });
 followTheme();
 const storageKey = field => 'libtv-sync.' + field;
-for (const field of ['cli', 'project', 'target']) {
+for (const field of ['cli', 'project', 'target', 'route-rules', 'placement']) {
   $(field).value = localStorage.getItem(storageKey(field)) ?? $(field).value;
+}
+for (const field of ['route-rules', 'placement']) {
+  $(field).onchange = () => localStorage.setItem(storageKey(field), $(field).value);
 }
 $('cli').oninput = () => localStorage.setItem(storageKey('cli'), $('cli').value.trim());
 $('project').oninput = () => {
@@ -25,8 +28,23 @@ const noticeSetting = $('notify-success');
 noticeSetting.checked = localStorage.getItem(storageKey('notify')) !== 'off';
 noticeSetting.onchange = () => localStorage.setItem(storageKey('notify'), noticeSetting.checked ? 'on' : 'off');
 const noticesFor = folder => importNotice(eagle, () => noticeSetting.checked, folder);
-const picker = bindFolderPicker(eagle, value => localStorage.setItem(storageKey('target'), value));
-const watch = bindVideoWatch(picker, () => Boolean(activeAbort), () => compareRoot, noticesFor);
+const picker = bindFolderPicker(eagle, value => {
+  localStorage.setItem(storageKey('target'), value);
+  watch.draftChanged();
+});
+const watch = bindAssetWatch(picker, () => Boolean(activeAbort), () => compareRoot, noticesFor);
+for (const field of ['project','cli','placement','route-rules']) $(field).addEventListener('input', watch.draftChanged);
+function setCompareDirectory(value) {
+  compareRoot = value;
+  $('compare-root').textContent = value || '仅比对当前 Eagle 库';
+  $('clear-compare').hidden = !value;
+}
+setCompareDirectory(localStorage.getItem(storageKey('compare-root')) || '');
+function changeCompareDirectory(value) {
+  setCompareDirectory(value);
+  localStorage.setItem(storageKey('compare-root'), value);
+  watch.draftChanged();
+}
 let lastFolderId = '';
 eagle.onLibraryChanged(() => {
   libraryGeneration++;
@@ -43,8 +61,8 @@ $('form').addEventListener('invalid', event => {
   if ($('advanced').contains(event.target)) $('advanced').open = true;
 }, true);
 $('scope').onchange = () => { const selected = $('scope').value === 'selected'; $('node-field').hidden = !selected; $('nodes').required = selected; };
-$('compare').onclick = async () => { try { const s = await eagle.dialog.showOpenDialog({ properties: ['openDirectory'] }); if (!s.canceled && s.filePaths.length) { compareRoot = s.filePaths[0]; $('compare-root').textContent = compareRoot; $('clear-compare').hidden = false; } } catch (e) { $('compare-root').textContent = e.message; } };
-$('clear-compare').onclick = () => { compareRoot = ''; $('compare-root').textContent = '仅比对当前 Eagle 库'; $('clear-compare').hidden = true; };
+$('compare').onclick = async () => { try { const s = await eagle.dialog.showOpenDialog({ properties: ['openDirectory'] }); if (!s.canceled && s.filePaths.length) { changeCompareDirectory(s.filePaths[0]); } } catch (e) { $('compare-root').textContent = e.message; } };
+$('clear-compare').onclick = () => changeCompareDirectory('');
 $('pool').oninput = () => $('count').textContent = $('pool').value;
 $('copy-errors').onclick = async () => { try { await navigator.clipboard.writeText($('log').textContent.trim()); $('copy-errors').textContent = '已复制'; setTimeout(() => $('copy-errors').textContent = '复制日志', 1200); } catch { $('phase').textContent = '复制失败，请手动复制'; } };
 $('cancel').onclick = () => activeAbort?.abort();
@@ -70,7 +88,8 @@ $('form').onsubmit = async event => {
   }
   const concurrency = Number($('pool').value);
   const counts = { success: 0, skipped: 0, failed: 0 };
-  let notice, inventoryReady = false;
+  const notices = new Map();
+  let inventoryReady = false;
   let downloads = 0, reused = 0;
   let total = 0, bytes = 0, speed = 0, last = performance.now(), scanFailures = 0;
   function paint() {
@@ -106,11 +125,10 @@ $('form').onsubmit = async event => {
     const projectId = canvasId($('project').value), cli = $('cli').value.trim() || 'libtv';
     const layout = $('placement').value;
     if (layout === 'template') $('phase').textContent = '正在检查并补齐项目目录';
-    const target = await destination(eagle, picker.value(), layout, guard);
+    const target = await assetDestination(eagle, picker.value(), layout, $('route-rules').value, guard);
     guard();
     lastFolderId = target.id;
-    notice = noticesFor(target.name);
-    $('destination').textContent = '目标：' + target.name + ' · ' + target.id;
+    $('destination').textContent = '默认文件夹：' + target.name + ' · ' + target.id;
     const names = $('scope').value === 'all' ? null : $('nodes').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     const allowNames = $('name-match').checked;
     const processed = new Set();
@@ -128,11 +146,16 @@ $('form').onsubmit = async event => {
       importer ??= prepare(assets);
       const consume = await importer;
       guard();
-      return consume(asset);
+      const root = await target.projectFor(asset);
+      const status = await consume(asset);
+      if (status === 'success') {
+        if (!notices.has(root.id)) notices.set(root.id, noticesFor(root.name));
+        notices.get(root.id).record(asset.name, status);
+      }
+      return status;
     }
     function recordResult(asset, result) {
       counts[result.status]++;
-      notice.record(asset.name, result.status);
       if (result.error) log(asset.name + ' · ' + result.error.message);
     }
     // Primary outputs can start immediately. Reconcile references across the
@@ -178,7 +201,7 @@ $('form').onsubmit = async event => {
     $('errors').open = true;
   } finally {
     clearInterval(timer);
-    if (generation === libraryGeneration) void notice?.flush();
+    if (generation === libraryGeneration) for (const notice of notices.values()) void notice.flush();
     activeAbort = null;
     watch.resume();
     $('cancel').hidden = true;
