@@ -653,3 +653,59 @@ console.log(JSON.stringify(key==='list'?{scope:'all',projectUuid:'demo',count:1,
   assert.match(el('watch-config-message').textContent,/未应用/);
   assert.equal(JSON.parse(storage.get('libtv-sync.video-watch.v1')).folderId,newFolder.id);
 });
+
+test('截图同名同目录零下载；废纸篓、清空废纸篓后重新同步仅补回一次', async t => {
+  const dir = await temporary(t), api = mockEagle(dir);
+  const name = '4A-P56-S03-v1', leaf = 'p56-landscape';
+  const url = 'http://media.example/clip.mp4';
+  const asset = { name, nodeKey:'v-clip', nodeType:'video', data:{url:[url]} };
+  const existing = path.join(dir, name+'.mp4');
+  await fs.writeFile(existing, 'video');
+  const imported = await api.item.addFromPath(existing, {name,folders:[leaf,'favorites'],tags:['手动精选']});
+  const original = await api.item.getById(imported);
+  original.ext = 'mp4'; original.annotation = '我的备注';
+  let downloads = 0, adds = 0;
+  const add = api.item.addFromPath;
+  t.mock.method(api.item,'addFromPath',async (...args) => { adds++; return add(...args); });
+  t.mock.method(http,'get',(_url, receive) => {
+    downloads++;
+    const req = new EventEmitter(); req.setTimeout = () => {};
+    const res = Readable.from(['video']); res.statusCode = 200; res.headers = {};
+    queueMicrotask(()=>receive(res)); return req;
+  });
+  const sync = () => remoteImporter(api, {projectId:'demo',folder:leaf})(asset);
+  assert.equal(await sync(),'skipped');
+  assert.deepEqual([downloads,adds,original.annotation],[0,0,'我的备注']);
+  assert.equal(await remoteImporter(api, {projectId:'demo',folder:leaf,overwrite:true})(asset),'skipped');
+  assert.deepEqual([downloads,adds],[0,0]);
+  original.isDeleted = true; // Eagle still returns an item and a valid filePath for trash.
+  assert.equal(await sync(),'success');
+  assert.equal(await sync(),'skipped');
+  assert.deepEqual([downloads,adds],[1,1]);
+  const restored = api.items.at(-1);
+  restored.isDeleted = true; // This copy has all the LibTV source and version tags.
+  assert.equal(await sync(),'success');
+  assert.deepEqual([downloads,adds],[2,2]);
+  assert.deepEqual(api.items.at(-1).folders,[leaf]);
+  api.items.splice(0);
+  assert.equal(await sync(),'success');
+  assert.equal(await sync(),'skipped');
+  assert.deepEqual([downloads,adds],[3,3]);
+});
+
+test('并发同名不同来源只入库一次；同名其他目录、不同扩展名不占用目标位置', async t => {
+  const dir = await temporary(t), api = mockEagle(dir);
+  const name = '4A-P56-S03-v1', file = path.join(dir,'asset.txt');
+  await fs.writeFile(file,'manual');
+  await api.item.addFromPath(file,{name,folders:['other-page'],tags:[]});
+  const image = path.join(dir,'asset.png');
+  await fs.writeFile(image,'image');
+  await api.item.addFromPath(image,{name,folders:['target'],tags:[]});
+  const sync = remoteImporter(api,{projectId:'demo',folder:'target'});
+  const assets = ['first','second','third'].map((key,i) => ({
+    nodeKey:key,name:i === 1 ? name+'.txt' : name,nodeType:'text',data:{content:[key]}
+  }));
+  assert.deepEqual((await Promise.all(assets.map(sync))).sort(),['skipped','skipped','success']);
+  assert.equal(api.items.length,3);
+  assert.deepEqual(api.items.at(-1).folders,['target']);
+});

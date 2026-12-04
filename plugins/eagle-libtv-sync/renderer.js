@@ -173,7 +173,7 @@ $('form').onsubmit = async event => {
         catch (error) { recordResult(asset, { status: 'failed', error }); }
       }
     }
-    const nodes = await enumerateNodes(names, { projectId, cli, concurrency, cache: names === null ? nodeCache(projectId) : null, forceRefresh: hours > 0, signal: abort.signal, onNode: allowNames ? null : importOutputs },
+    const nodes = await enumerateNodes(names, { projectId, cli, concurrency, cache: names === null ? nodeCache(projectId) : null, forceRefresh: names === null, signal: abort.signal, onNode: allowNames ? null : importOutputs },
       (done, size) => { guard(); $('phase').textContent = '枚举节点 ' + done + ' / ' + size; }, scanError);
     const filtered = filterNodesByAge(nodes, hours, syncStartedAt);
     const { assets, empty } = inventory(filtered, scanError);

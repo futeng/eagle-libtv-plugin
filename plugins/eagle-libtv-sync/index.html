@@ -26,7 +26,8 @@
 <div><label for="route-rules">指定前缀的目标文件夹（可选）</label><textarea id="route-rules" rows="2" spellcheck="false" placeholder="4A-P55-S04 = Eagle 文件夹链接或 ID"></textarea><p>每行一条。可指定整页或单个镜头，忽略大小写。指定规则优先于自动查找。</p></div>
 <div><label for="placement">素材存放方式</label><select id="placement"><option value="template" selected>初始化完整项目目录（默认）</option><option value="existing">复用媒体分类，文档自动归档</option><option value="direct">全部直接放入目标文件夹</option><option value="create">按类型分目录，补建缺少的分类</option></select></div>
 <div><label for="compare">比对本地下载目录</label><div class="row"><output id="compare-root">仅比对当前 Eagle 库</output><button type="button" id="compare">选择目录…</button><button type="button" id="clear-compare" hidden>移除</button></div></div>
-<label class="check"><input id="name-match" type="checkbox">无来源记录时，允许复用唯一同名、同格式、同大小的文件</label>
+<p>目标分类文件夹中已有同名同格式的素材会自动跳过。下次手动同步会补回已删除的素材。</p>
+<label class="check"><input id="name-match" type="checkbox">同时在其他目录查找唯一同名、同格式、同大小的文件</label>
 <div class="pair"><div><label for="cli">LibTV CLI 路径</label><input id="cli" value="libtv" spellcheck="false"></div>
 <div><label for="pool">同时同步 <output id="count">4</output> 项</label><input type="range" id="pool" min="1" max="12" value="4"></div></div>
 <label class="check"><input id="notify-success" type="checkbox" checked>素材成功入库时显示 Eagle 通知</label>
